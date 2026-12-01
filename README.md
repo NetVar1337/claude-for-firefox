@@ -101,14 +101,15 @@ Or open it via the menu: **View > Sidebar > Claude**.
 
 Claude Code discovers the extension automatically through native messaging — no extra configuration needed.
 
-The installer registers two native messaging hosts:
+The installer registers three native messaging hosts:
 
 | Host | Purpose |
 |---|---|
 | `com.anthropic.claude_code_browser_extension` | Claude Code build-test-fix loop |
 | `com.anthropic.claude_browser_extension` | Claude Desktop / Cowork browser control |
+| `claude_firefox_tokens` | Hands the extension Claude Code's current OAuth token (macOS / Linux) |
 
-Both point to the same wrapper script that runs `claude --chrome-native-host`. The flag name says "chrome" but the protocol is browser-agnostic — it works identically for Firefox.
+The first two point to the same wrapper script that runs `claude --chrome-native-host`. The flag name says "chrome" but the protocol is browser-agnostic — it works identically for Firefox.
 
 ### How discovery works
 
@@ -145,13 +146,15 @@ Firefox does not support all Chrome extension APIs. This port includes a compati
 
 ### OAuth
 
-Anthropic's OAuth server only accepts `chrome-extension://` redirect URIs, which Firefox cannot produce. Instead of the browser OAuth flow, the installer reads tokens from Claude Code's existing authenticated session (stored in the OS keychain) and injects them into the extension's storage. A periodic refresh check keeps them current.
+Anthropic's OAuth server only accepts `chrome-extension://` redirect URIs, which Firefox cannot produce. Instead of the browser OAuth flow, the extension borrows Claude Code's existing authenticated session (OS keychain or `~/.claude/.credentials.json`).
+
+On macOS / Linux the `claude_firefox_tokens` native host (`~/.claude/firefox/token-host`, a small Python script) returns Claude Code's *current* token whenever the extension's stored token is missing or expired, so the extension stays signed in as long as Claude Code does. Clicking **Log in** in the sidebar does the same lookup and reloads the panel; if Claude Code has no valid login either, a notification tells you to run `claude`. The `firefox-injected-tokens.json` snapshot written by the installer is only a fallback (and the only source on Windows).
 
 ---
 
 ## Token refresh
 
-Tokens bootstrapped from Claude Code expire periodically. When authentication errors appear in the sidebar, refresh them:
+On macOS / Linux this is automatic (see [OAuth](#oauth)) — just make sure Claude Code itself is signed in by running `claude` now and then. On Windows, or with an install that predates the token host, refresh the snapshot manually when authentication errors appear:
 
 ```bash
 # macOS / Linux
@@ -180,7 +183,8 @@ This reads current tokens from Claude Code's credential store and writes them to
 |---|---|
 | Sidebar doesn't appear | Check Firefox 128+. Open `about:debugging` for load errors. Verify `manifest.json` exists. |
 | "Native messaging host not found" | Re-run the installer. Check the NMH directory for your OS (see table below). |
-| Authentication errors | Run `refresh-tokens.sh`. Make sure Claude Code is signed in (`claude` in terminal). |
+| Authentication errors, or **Log in** does nothing | Re-run the installer (adds the token host), reload the extension, and make sure Claude Code is signed in (`claude` in terminal). |
+| Sidebar takes 5–10 s to open | The stored token expired and a silent re-login is timing out. Same fix as above. |
 | Agent actions fail | Some sites block content script injection. Check browser console (Ctrl+Shift+J). |
 | `web-ext` errors | Ensure Node.js 18+ is installed. Run `npx web-ext lint` to check for manifest issues. |
 
@@ -189,7 +193,7 @@ This reads current tokens from Claude Code's credential store and writes them to
 | OS | Path |
 |---|---|
 | macOS | `~/Library/Application Support/Mozilla/NativeMessagingHosts/` |
-| Linux | `~/.mozilla/native-messaging-hosts/` |
+| Linux | `~/.mozilla/native-messaging-hosts/` (also mirrored to `~/.zen/`, `~/.librewolf/` and `~/.config/librewolf/` when present) |
 | Windows | Registry: `HKCU\Software\Mozilla\NativeMessagingHosts\{name}` |
 
 ---

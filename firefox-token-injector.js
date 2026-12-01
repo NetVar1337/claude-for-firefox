@@ -18,7 +18,6 @@
   if (typeof browser === 'undefined') return;
 
   const LOG_PREFIX = '[Claude Firefox Token]';
-  const TOKEN_FILE = chrome.runtime.getURL('firefox-injected-tokens.json');
   const REFRESH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
   const EXPIRY_BUFFER_MS = 10 * 60 * 1000;   // 10 minutes
   const INITIAL_DELAY_MS = 500;
@@ -40,28 +39,12 @@
    * Returns { accessToken, refreshToken, tokenExpiry } or null.
    */
   async function readTokenFile() {
-    try {
-      const resp = await fetch(TOKEN_FILE);
-      if (!resp.ok) {
-        warn('Token file not found or unreadable:', resp.status);
-        return null;
-      }
-      const data = await resp.json();
-      if (!data.accessToken) {
-        warn('Token file present but missing accessToken');
-        return null;
-      }
-      return {
-        accessToken: data.accessToken,
-        refreshToken: data.refreshToken || '',
-        tokenExpiry: typeof data.expiresAt === 'number'
-          ? data.expiresAt
-          : (typeof data.tokenExpiry === 'number' ? data.tokenExpiry : 0),
-      };
-    } catch (e) {
-      warn('Failed to read token file:', e.message);
+    const t = await globalThis.__ffReadClaudeCodeTokens();
+    if (!t) {
+      warn('No unexpired Claude Code token (token host or file). Run `claude` to sign in.');
       return null;
     }
+    return { accessToken: t.accessToken, refreshToken: t.refreshToken || '', tokenExpiry: t.expiresAt };
   }
 
   /**

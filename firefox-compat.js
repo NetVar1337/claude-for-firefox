@@ -194,18 +194,42 @@
   const nativeTabsCreate = browser.tabs.create.bind(browser.tabs);
   // The extension opens an OAuth login tab on every (temporary) install; the installer already bootstraps tokens from Claude Code
   const OAUTH_LOGIN_URL = /^https:\/\/claude\.ai\/(login|oauth\/authorize)/;
-  async function hasUsableTokens() {
-    const stored = await browser.storage.local.get(['accessToken']);
-    if (stored.accessToken) return true;
-    try {
-      const file = await (await fetch(chrome.runtime.getURL('firefox-injected-tokens.json'))).json();
-      return Boolean(file.accessToken);
-    } catch (_) {
-      return false;
+  // Claude Code's current token via the token-host native host; the installer's file snapshot is the fallback (Windows, old installs)
+  async function readClaudeCodeTokens() {
+    const sources = [
+      () => browser.runtime.sendNativeMessage('claude_firefox_tokens', {}),
+      async () => (await fetch(chrome.runtime.getURL('firefox-injected-tokens.json'))).json(),
+    ];
+    for (const read of sources) {
+      try {
+        const t = await read();
+        if (t && t.accessToken && t.expiresAt > Date.now()) return t;
+      } catch (_) { /* try next source */ }
     }
+    return null;
+  }
+  globalThis.__ffReadClaudeCodeTokens = readClaudeCodeTokens;
+  async function hasUsableTokens() {
+    const stored = await browser.storage.local.get(['accessToken', 'tokenExpiry']);
+    if (stored.accessToken && !(stored.tokenExpiry <= Date.now())) return true;
+    const t = await readClaudeCodeTokens();
+    if (!t) return false;
+    await browser.storage.local.set({ accessToken: t.accessToken, refreshToken: t.refreshToken || '', tokenExpiry: t.expiresAt });
+    return true;
   }
   chrome.tabs.create = promiseToCallback(async function (info) {
-    if (info && typeof info.url === 'string' && OAUTH_LOGIN_URL.test(info.url) && await hasUsableTokens()) {
+    if (info && typeof info.url === 'string' && OAUTH_LOGIN_URL.test(info.url)) {
+      // The browser OAuth flow can't finish on Firefox, so "Log in" means: pull Claude Code's token and retry
+      if (!(await hasUsableTokens())) {
+        browser.notifications.create({
+          type: 'basic',
+          iconUrl: browser.runtime.getURL('icon-128.png'),
+          title: 'Claude: sign-in unavailable',
+          message: 'No valid Claude Code login found. Run `claude` in a terminal to sign in, then click Log in again.',
+        }).catch(() => {});
+      } else if (location.pathname === '/sidepanel.html') {
+        location.reload();
+      }
       return { id: browser.tabs.TAB_ID_NONE, windowId: browser.windows.WINDOW_ID_NONE, index: -1, active: false, url: 'about:blank' };
     }
     return nativeTabsCreate(withoutNewtabUrl(info));
