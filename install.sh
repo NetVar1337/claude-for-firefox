@@ -19,6 +19,9 @@ EXT_ID="claude-for-firefox@anthropic.community"
 CHROME_EXT_ID="fcoeoabgfenejglbffodgkkbkcdhcgfn"
 NMH_NAME_BROWSER="com.anthropic.claude_browser_extension"
 NMH_NAME_CODE="com.anthropic.claude_code_browser_extension"
+NMH_NAME_TOKENS="claude_firefox_tokens"
+# ponytail: forks that may read native hosts from their own dir instead of ~/.mozilla; add more as reported
+FORK_NMH_DIRS=("$HOME/.zen" "$HOME/.librewolf" "$HOME/.config/librewolf")
 INSTALL_DIR="$HOME/.claude/firefox"
 EXT_DIR="$INSTALL_DIR/extension"
 
@@ -189,6 +192,24 @@ exec "$CLAUDE_BIN" --chrome-native-host
 WRAPEOF
     chmod +x "$INSTALL_DIR/firefox-native-host"
     ok "Native host wrapper created at $INSTALL_DIR/firefox-native-host"
+
+    # Hands the extension Claude Code's *current* OAuth token on demand, so it never goes stale
+    cat > "$INSTALL_DIR/token-host" <<'TOKHOSTEOF'
+#!/usr/bin/env python3
+import json, os, struct, subprocess, sys
+sys.stdin.buffer.read(struct.unpack('<I', sys.stdin.buffer.read(4))[0])
+cmd = ['security', 'find-generic-password', '-s', 'Claude Code-credentials', '-w'] if sys.platform == 'darwin' \
+    else ['secret-tool', 'lookup', 'service', 'Claude Code-credentials']
+try: raw = subprocess.run(cmd, capture_output=True, text=True).stdout
+except FileNotFoundError: raw = ''
+path = os.path.expanduser('~/.claude/.credentials.json')
+if not raw.strip() and os.path.exists(path): raw = open(path).read()
+o = json.loads(raw).get('claudeAiOauth', {}) if raw.strip() else {}
+out = json.dumps({k: o.get(k) for k in ('accessToken', 'refreshToken', 'expiresAt')}).encode()
+sys.stdout.buffer.write(struct.pack('<I', len(out)) + out)
+TOKHOSTEOF
+    chmod +x "$INSTALL_DIR/token-host"
+    ok "Token host created at $INSTALL_DIR/token-host"
 }
 
 # ── Install NMH Manifests ──────────────────────────────────────────────────
@@ -197,10 +218,10 @@ install_nmh_manifests() {
 
     mkdir -p "$NMH_DIR"
 
-    local wrapper_path="$INSTALL_DIR/firefox-native-host"
-
-    for nmh_name in "$NMH_NAME_BROWSER" "$NMH_NAME_CODE"; do
+    for nmh_name in "$NMH_NAME_BROWSER" "$NMH_NAME_CODE" "$NMH_NAME_TOKENS"; do
         local manifest_path="$NMH_DIR/$nmh_name.json"
+        local wrapper_path="$INSTALL_DIR/firefox-native-host"
+        [[ "$nmh_name" == "$NMH_NAME_TOKENS" ]] && wrapper_path="$INSTALL_DIR/token-host"
         cat > "$manifest_path" <<NMHEOF
 {
   "name": "$nmh_name",
@@ -211,10 +232,12 @@ install_nmh_manifests() {
 }
 NMHEOF
         ok "NMH manifest installed: $manifest_path"
-        # ponytail: Zen keeps its data in ~/.zen; mirror there in case it looks locally
-        if [[ "$OS" == linux && -d "$HOME/.zen" ]]; then
-            mkdir -p "$HOME/.zen/native-messaging-hosts"
-            cp "$manifest_path" "$HOME/.zen/native-messaging-hosts/"
+        if [[ "$OS" == linux ]]; then
+            for fork_dir in "${FORK_NMH_DIRS[@]}"; do
+                [[ -d "$fork_dir" ]] || continue
+                mkdir -p "$fork_dir/native-messaging-hosts"
+                cp "$manifest_path" "$fork_dir/native-messaging-hosts/"
+            done
         fi
     done
 }
@@ -381,8 +404,8 @@ do_uninstall() {
     set_nmh_dir
 
     # Remove NMH manifests
-    for nmh_name in "$NMH_NAME_BROWSER" "$NMH_NAME_CODE"; do
-        for mf in "$NMH_DIR/$nmh_name.json" "$HOME/.zen/native-messaging-hosts/$nmh_name.json"; do
+    for nmh_name in "$NMH_NAME_BROWSER" "$NMH_NAME_CODE" "$NMH_NAME_TOKENS"; do
+        for mf in "$NMH_DIR/$nmh_name.json" "${FORK_NMH_DIRS[@]/%//native-messaging-hosts/$nmh_name.json}"; do
             if [[ -f "$mf" ]]; then
                 rm -f "$mf"
                 ok "Removed NMH manifest: $mf"
