@@ -9,9 +9,8 @@
  * Token storage keys in chrome.storage.local:
  *   accessToken, refreshToken, tokenExpiry
  *
- * Token sources, in order:
- *   1. claude_for_firefox.auth native host (always current)
- *   2. firefox-injected-tokens.json bundled by the installer (older installs)
+ * Tokens are never written to disk by us: the native host reads them from
+ * Claude Code's own keychain / Credential Manager entry on each request.
  *
  * The sidebar's "Log in" button opens claude.ai's OAuth page, which can't
  * redirect back to Firefox; that tab is sent to firefox-login.html instead.
@@ -24,7 +23,6 @@
 
   const LOG_PREFIX = '[Claude Firefox Token]';
   const AUTH_HOST = 'claude_for_firefox.auth';
-  const TOKEN_FILE = chrome.runtime.getURL('firefox-injected-tokens.json');
   const LOGIN_PAGE = chrome.runtime.getURL('firefox-login.html');
   const AUTHORIZE_URL = 'https://claude.ai/oauth/authorize';
   const REFRESH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
@@ -69,25 +67,6 @@
   }
 
   /**
-   * Read tokens from the bundled JSON file written by the installer.
-   * Returns { accessToken, refreshToken, tokenExpiry } or null.
-   */
-  async function readTokenFile() {
-    try {
-      const resp = await fetch(TOKEN_FILE);
-      if (!resp.ok) return null;
-      const data = await resp.json();
-      if (!data.accessToken) {
-        warn('Token file present but missing accessToken');
-        return null;
-      }
-      return normalize(data);
-    } catch (e) {
-      return null;
-    }
-  }
-
-  /**
    * Returns true if the token is missing or expires within the buffer window.
    */
   function isExpiredOrMissing(stored) {
@@ -97,17 +76,13 @@
   }
 
   /**
-   * Find usable tokens: native host first, then the bundled file.
+   * Fetch usable tokens from Claude Code via the native host.
    * Returns { tokens } or { error }; expired tokens count as an error.
    */
   async function loadTokens() {
     const host = await readHostTokens();
-    if (host.tokens) {
-      return isExpiredOrMissing(host.tokens) ? { error: 'expired' } : host;
-    }
-    const fileTokens = await readTokenFile();
-    if (fileTokens && !isExpiredOrMissing(fileTokens)) return { tokens: fileTokens };
-    return { error: host.error };
+    if (host.tokens && isExpiredOrMissing(host.tokens)) return { error: 'expired' };
+    return host;
   }
 
   /**

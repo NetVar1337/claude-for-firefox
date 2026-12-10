@@ -104,69 +104,6 @@ find_firefox() {
     esac
 }
 
-# ── Inject OAuth Tokens ────────────────────────────────────────────────────
-inject_tokens() {
-    banner "Injecting OAuth Tokens"
-
-    local raw_creds=""
-    case "$OS" in
-        macos)
-            raw_creds="$(security find-generic-password -s 'Claude Code-credentials' -w 2>/dev/null || true)"
-            ;;
-        linux)
-            raw_creds="$(secret-tool lookup service 'Claude Code-credentials' 2>/dev/null || true)"
-            # Claude Code on Linux usually stores credentials in a file, not the keyring
-            [[ -z "$raw_creds" && -f "$HOME/.claude/.credentials.json" ]] && raw_creds="$(<"$HOME/.claude/.credentials.json")"
-            ;;
-    esac
-
-    if [[ -z "$raw_creds" ]]; then
-        warn "Could not read Claude Code credentials from system keychain."
-        warn "Run 'claude' at least once to log in, then re-run this installer"
-        warn "  or run ~/.claude/firefox/refresh-tokens.sh later."
-        return 0
-    fi
-
-    # Parse the OAuth JSON and extract just what we need
-    local access_token refresh_token expires_at
-    access_token="$(printf '%s' "$raw_creds" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-o = d.get('claudeAiOauth', {})
-print(o.get('accessToken', ''))
-" 2>/dev/null || true)"
-
-    refresh_token="$(printf '%s' "$raw_creds" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-o = d.get('claudeAiOauth', {})
-print(o.get('refreshToken', ''))
-" 2>/dev/null || true)"
-
-    expires_at="$(printf '%s' "$raw_creds" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-o = d.get('claudeAiOauth', {})
-print(o.get('expiresAt', 0))
-" 2>/dev/null || true)"
-
-    if [[ -z "$access_token" ]]; then
-        warn "Could not parse OAuth tokens from Claude Code credentials."
-        warn "Run refresh-tokens.sh after logging into Claude Code."
-        return 0
-    fi
-
-    cat > "$EXT_DIR/firefox-injected-tokens.json" <<TOKEOF
-{
-  "accessToken": "$access_token",
-  "refreshToken": "$refresh_token",
-  "expiresAt": $expires_at
-}
-TOKEOF
-    chmod 600 "$EXT_DIR/firefox-injected-tokens.json"
-    ok "OAuth tokens injected into extension directory."
-}
-
 # ── Create Native Host Wrapper ──────────────────────────────────────────────
 create_nmh_wrapper() {
     banner "Creating Native Host Wrapper"
@@ -225,21 +162,15 @@ NMHEOF
 
 # ── Install Sign-in Helper ──────────────────────────────────────────────────
 # Lets the extension fetch Claude Code's current tokens itself, so signing in
-# works from the sidebar without running refresh-tokens.sh.
+# works from the sidebar. Tokens stay in Claude Code's keychain entry; the
+# helper reads them on demand and nothing is written to disk.
 install_auth_host() {
     banner "Installing Sign-in Helper"
 
     local node_bin
     node_bin="$(command -v node || true)"
-    if [[ -z "$node_bin" ]]; then
-        warn "Node.js not found; skipping sign-in helper. Use refresh-tokens.sh to update tokens."
-        return
-    fi
-
-    if [[ ! -f "$EXT_DIR/native/firefox-auth-host.mjs" ]]; then
-        warn "native/firefox-auth-host.mjs not found; skipping sign-in helper."
-        return
-    fi
+    [[ -n "$node_bin" ]] || die "Node.js 18+ not found. Install it first; the sign-in helper needs it."
+    [[ -f "$EXT_DIR/native/firefox-auth-host.mjs" ]] || die "native/firefox-auth-host.mjs not found in $EXT_DIR."
     cp "$EXT_DIR/native/firefox-auth-host.mjs" "$INSTALL_DIR/"
     # Browsers start native hosts with a minimal PATH, so pin node's location
     cat > "$INSTALL_DIR/firefox-auth-host" <<AUTHEOF
@@ -263,6 +194,19 @@ NMHEOF
         cp "$manifest_path" "$HOME/.zen/native-messaging-hosts/"
     fi
     ok "Sign-in helper installed: $manifest_path"
+}
+
+# ── Remove Plaintext Token Copies ───────────────────────────────────────────
+# Older versions wrote tokens to a JSON file in the extension (and the .xpi)
+# plus a refresh-tokens.sh that rewrote it. The sign-in helper replaces both.
+remove_token_copies() {
+    local f
+    for f in "$EXT_DIR/firefox-injected-tokens.json" "$INSTALL_DIR/refresh-tokens.sh"; do
+        if [[ -e "$f" ]]; then
+            rm -f "$f"
+            ok "Removed old plaintext token copy: $f"
+        fi
+    done
 }
 
 # ── Create Launcher Script ──────────────────────────────────────────────────
@@ -303,72 +247,11 @@ LAUNCHEOF
 # ── Build Installable Package ──────────────────────────────────────────────
 # Gecko builds that allow unsigned add-ons (Zen, Twilight, Developer Edition,
 # Nightly) can install this .xpi permanently instead of loading it per session.
-# It bundles the current tokens, so keep it private.
 build_xpi() {
     local xpi="$INSTALL_DIR/claude-for-firefox.xpi"
     rm -f "$xpi"
-    (cd "$EXT_DIR" && umask 077 && zip -qr -X "$xpi" . -x '.*' '*/.*')
+    (cd "$EXT_DIR" && zip -qr -X "$xpi" . -x '.*' '*/.*' 'firefox-injected-tokens.json')
     ok "Installable package built at $xpi"
-}
-
-# ── Create Token Refresh Script ────────────────────────────────────────────
-create_refresh_script() {
-    cat > "$INSTALL_DIR/refresh-tokens.sh" <<'REFRESHEOF'
-#!/usr/bin/env bash
-# Refresh OAuth tokens from Claude Code's keychain into the Firefox extension.
-set -euo pipefail
-
-EXT_DIR="$HOME/.claude/firefox/extension"
-TOKEN_FILE="$EXT_DIR/firefox-injected-tokens.json"
-
-raw_creds=""
-case "$(uname -s)" in
-    Darwin)
-        raw_creds="$(security find-generic-password -s 'Claude Code-credentials' -w 2>/dev/null || true)"
-        ;;
-    Linux)
-        raw_creds="$(secret-tool lookup service 'Claude Code-credentials' 2>/dev/null || true)"
-        [[ -z "$raw_creds" && -f "$HOME/.claude/.credentials.json" ]] && raw_creds="$(<"$HOME/.claude/.credentials.json")"
-        ;;
-    *)
-        echo "Unsupported OS for token refresh." >&2; exit 1 ;;
-esac
-
-if [[ -z "$raw_creds" ]]; then
-    echo "Error: Could not read Claude Code credentials. Log into Claude Code first." >&2
-    exit 1
-fi
-
-access_token="$(printf '%s' "$raw_creds" | python3 -c "import sys,json; o=json.load(sys.stdin).get('claudeAiOauth',{}); print(o.get('accessToken',''))")"
-refresh_token="$(printf '%s' "$raw_creds" | python3 -c "import sys,json; o=json.load(sys.stdin).get('claudeAiOauth',{}); print(o.get('refreshToken',''))")"
-expires_at="$(printf '%s' "$raw_creds" | python3 -c "import sys,json; o=json.load(sys.stdin).get('claudeAiOauth',{}); print(o.get('expiresAt',0))")"
-
-if [[ -z "$access_token" ]]; then
-    echo "Error: No access token found in credentials." >&2
-    exit 1
-fi
-
-mkdir -p "$EXT_DIR"
-cat > "$TOKEN_FILE" <<EOF
-{
-  "accessToken": "$access_token",
-  "refreshToken": "$refresh_token",
-  "expiresAt": $expires_at
-}
-EOF
-chmod 600 "$TOKEN_FILE"
-echo "Tokens refreshed successfully."
-
-# A permanently installed .xpi carries its own copy of the tokens; rebuild it
-XPI="$HOME/.claude/firefox/claude-for-firefox.xpi"
-if [[ -f "$XPI" ]]; then
-    rm -f "$XPI"
-    (cd "$EXT_DIR" && umask 077 && zip -qr -X "$XPI" . -x '.*' '*/.*')
-    echo "Rebuilt $XPI (its bundled tokens are only a fallback for the sign-in helper)."
-fi
-REFRESHEOF
-    chmod +x "$INSTALL_DIR/refresh-tokens.sh"
-    ok "Token refresh script created at $INSTALL_DIR/refresh-tokens.sh"
 }
 
 # ── macOS App Bundle ────────────────────────────────────────────────────────
@@ -513,10 +396,9 @@ main() {
     create_nmh_wrapper
     install_nmh_manifests
     install_auth_host
-    inject_tokens
+    remove_token_copies
     build_xpi
     create_launcher
-    create_refresh_script
 
     case "$OS" in
         macos) create_macos_app ;;
@@ -548,8 +430,6 @@ main() {
     echo "    $INSTALL_DIR/launch.sh"
     echo ""
     echo "  Sign in from the Claude sidebar: it uses your Claude Code account."
-    echo "  If the sign-in helper was skipped, refresh tokens manually with:"
-    echo "    $INSTALL_DIR/refresh-tokens.sh"
     echo ""
 
     case "$OS" in

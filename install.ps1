@@ -4,7 +4,7 @@
     Claude for Firefox — Windows Installer
 .DESCRIPTION
     Installs the Claude browser extension for Firefox on Windows.
-    Sets up native messaging hosts, injects OAuth tokens from Claude Code,
+    Sets up native messaging hosts and the sign-in helper (reads Claude Code tokens on demand),
     and creates launcher scripts.
 .PARAMETER Uninstall
     Remove all installed components.
@@ -156,109 +156,6 @@ function Find-Firefox {
     Exit-Fatal "Firefox (or Zen/Twilight) not found. Install one or set FIREFOX_BIN."
 }
 
-# ── Inject OAuth Tokens ────────────────────────────────────────────────────
-function Inject-Tokens {
-    Write-Banner 'Injecting OAuth Tokens'
-
-    $tokenFile = Join-Path $ExtDir 'firefox-injected-tokens.json'
-    $rawCreds = $null
-
-    # Try CredentialManager module first
-    try {
-        if (Get-Module -ListAvailable -Name CredentialManager -ErrorAction SilentlyContinue) {
-            Import-Module CredentialManager -ErrorAction Stop
-            $cred = Get-StoredCredential -Target 'Claude Code-credentials' -ErrorAction SilentlyContinue
-            if ($cred) {
-                $rawCreds = $cred.GetNetworkCredential().Password
-            }
-        }
-    } catch {
-        # Module not available or failed
-    }
-
-    # Fallback: cmdkey + PowerShell credential vault
-    if (-not $rawCreds) {
-        try {
-            # Try reading via vaultcmd / direct API
-            Add-Type -AssemblyName System.Web -ErrorAction SilentlyContinue
-            $cmdkeyOutput = & cmdkey /list 2>$null | Out-String
-            if ($cmdkeyOutput -match 'Claude Code-credentials') {
-                Write-Info "Found Claude Code credentials in Credential Manager."
-                # cmdkey cannot read passwords directly; try .NET CredentialManager
-                try {
-                    $code = @'
-using System;
-using System.Runtime.InteropServices;
-public class CredHelper {
-    [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-    public static extern bool CredRead(string target, int type, int flags, out IntPtr credential);
-    [DllImport("advapi32.dll")]
-    public static extern void CredFree(IntPtr buffer);
-    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
-    public struct CREDENTIAL {
-        public int Flags; public int Type;
-        public string TargetName; public string Comment;
-        public long LastWritten; public int CredentialBlobSize;
-        public IntPtr CredentialBlob; public int Persist;
-        public int AttributeCount; public IntPtr Attributes;
-        public string TargetAlias; public string UserName;
-    }
-    public static string Read(string target) {
-        IntPtr ptr;
-        if (!CredRead(target, 1, 0, out ptr)) return null;
-        try {
-            var cred = (CREDENTIAL)Marshal.PtrToStructure(ptr, typeof(CREDENTIAL));
-            if (cred.CredentialBlobSize > 0)
-                return Marshal.PtrToStringUni(cred.CredentialBlob, cred.CredentialBlobSize / 2);
-            return null;
-        } finally { CredFree(ptr); }
-    }
-}
-'@
-                    Add-Type -TypeDefinition $code -Language CSharp -ErrorAction Stop
-                    $rawCreds = [CredHelper]::Read('Claude Code-credentials')
-                } catch {
-                    Write-Warn "Could not read credential blob via .NET interop: $_"
-                }
-            }
-        } catch {
-            # cmdkey approach failed
-        }
-    }
-
-    # Fallback: credentials file written by Claude Code on Windows
-    if (-not $rawCreds) {
-        $credFile = Join-Path $env:USERPROFILE '.claude\.credentials.json'
-        if (Test-Path $credFile) { $rawCreds = Get-Content $credFile -Raw }
-    }
-
-    if (-not $rawCreds) {
-        Write-Warn "Could not read Claude Code credentials from Windows Credential Manager."
-        Write-Warn "Run 'claude' at least once to log in, then re-run this installer."
-        return
-    }
-
-    try {
-        $parsed = $rawCreds | ConvertFrom-Json
-        $oauth = $parsed.claudeAiOauth
-
-        if (-not $oauth.accessToken) {
-            Write-Warn "No access token found in credentials. Run refresh-tokens after login."
-            return
-        }
-
-        $tokenObj = @{
-            accessToken  = $oauth.accessToken
-            refreshToken = $oauth.refreshToken
-            expiresAt    = $oauth.expiresAt
-        }
-        $tokenObj | ConvertTo-Json | Set-Content -Path $tokenFile -Encoding UTF8
-        Write-Ok "OAuth tokens injected."
-    } catch {
-        Write-Warn "Failed to parse OAuth tokens: $_"
-    }
-}
-
 # ── Create Native Host Wrapper ──────────────────────────────────────────────
 function Create-NmhWrapper {
     Write-Banner 'Creating Native Host Wrapper'
@@ -315,7 +212,8 @@ function Install-NmhManifests {
 
 # ── Install Sign-in Helper ─────────────────────────────────────────────────
 # Lets the extension fetch Claude Code's current tokens itself, so signing in
-# works from the sidebar without running refresh-tokens.
+# works from the sidebar. Tokens stay in Claude Code's Credential Manager
+# entry; the helper reads them on demand and nothing is written to disk.
 function Install-AuthHost {
     Write-Banner 'Installing Sign-in Helper'
 
@@ -343,6 +241,18 @@ exit /b %ERRORLEVEL%
     New-Item -Path $regPath -Force | Out-Null
     Set-ItemProperty -Path $regPath -Name '(Default)' -Value $manifestPath
     Write-Ok "Sign-in helper installed: $manifestPath"
+}
+
+# ── Remove Plaintext Token Copies ──────────────────────────────────────────
+# Older versions wrote tokens to a JSON file in the extension plus a
+# refresh-tokens.ps1 that rewrote it. The sign-in helper replaces both.
+function Remove-TokenCopies {
+    foreach ($f in @((Join-Path $ExtDir 'firefox-injected-tokens.json'), (Join-Path $InstallDir 'refresh-tokens.ps1'))) {
+        if (Test-Path $f) {
+            Remove-Item -Path $f -Force
+            Write-Ok "Removed old plaintext token copy: $f"
+        }
+    }
 }
 
 # ── Create Launcher Scripts ────────────────────────────────────────────────
@@ -381,88 +291,6 @@ Write-Host 'Launching Firefox with Claude extension...'
 "@
     Set-Content -Path $ps1Path -Value $ps1Content -Encoding UTF8
     Write-Ok "Launcher .ps1 created at $ps1Path"
-
-    # Token refresh script
-    $refreshPath = Join-Path $InstallDir 'refresh-tokens.ps1'
-    $refreshContent = @'
-# Refresh OAuth tokens from Claude Code's Credential Manager into the Firefox extension.
-$ErrorActionPreference = 'Stop'
-
-$tokenFile = Join-Path $env:USERPROFILE '.claude\firefox\extension\firefox-injected-tokens.json'
-$rawCreds = $null
-
-# Try CredentialManager module
-try {
-    if (Get-Module -ListAvailable -Name CredentialManager -ErrorAction SilentlyContinue) {
-        Import-Module CredentialManager
-        $cred = Get-StoredCredential -Target 'Claude Code-credentials' -ErrorAction SilentlyContinue
-        if ($cred) { $rawCreds = $cred.GetNetworkCredential().Password }
-    }
-} catch {}
-
-# Fallback: .NET interop
-if (-not $rawCreds) {
-    try {
-        $code = @"
-using System; using System.Runtime.InteropServices;
-public class CredHelper2 {
-    [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-    public static extern bool CredRead(string target, int type, int flags, out IntPtr credential);
-    [DllImport("advapi32.dll")]
-    public static extern void CredFree(IntPtr buffer);
-    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
-    public struct CREDENTIAL {
-        public int Flags; public int Type; public string TargetName; public string Comment;
-        public long LastWritten; public int CredentialBlobSize; public IntPtr CredentialBlob;
-        public int Persist; public int AttributeCount; public IntPtr Attributes;
-        public string TargetAlias; public string UserName;
-    }
-    public static string Read(string target) {
-        IntPtr ptr;
-        if (!CredRead(target, 1, 0, out ptr)) return null;
-        try {
-            var c = (CREDENTIAL)Marshal.PtrToStructure(ptr, typeof(CREDENTIAL));
-            if (c.CredentialBlobSize > 0) return Marshal.PtrToStringUni(c.CredentialBlob, c.CredentialBlobSize / 2);
-            return null;
-        } finally { CredFree(ptr); }
-    }
-}
-"@
-        Add-Type -TypeDefinition $code -Language CSharp -ErrorAction Stop
-        $rawCreds = [CredHelper2]::Read('Claude Code-credentials')
-    } catch {
-        Write-Error "Could not read credentials: $_"
-        exit 1
-    }
-}
-
-if (-not $rawCreds) {
-    $credFile = Join-Path $env:USERPROFILE '.claude\.credentials.json'
-    if (Test-Path $credFile) { $rawCreds = Get-Content $credFile -Raw }
-}
-
-if (-not $rawCreds) {
-    Write-Error "No Claude Code credentials found. Log in with 'claude' first."
-    exit 1
-}
-
-$parsed = $rawCreds | ConvertFrom-Json
-$oauth = $parsed.claudeAiOauth
-if (-not $oauth.accessToken) {
-    Write-Error "No access token in credentials."
-    exit 1
-}
-
-$tokenDir = Split-Path $tokenFile
-if (-not (Test-Path $tokenDir)) { New-Item -ItemType Directory -Force -Path $tokenDir | Out-Null }
-
-@{ accessToken = $oauth.accessToken; refreshToken = $oauth.refreshToken; expiresAt = $oauth.expiresAt } |
-    ConvertTo-Json | Set-Content -Path $tokenFile -Encoding UTF8
-
-Write-Host 'Tokens refreshed successfully.'
-'@
-    Set-Content -Path $refreshPath -Value $refreshContent -Encoding UTF8
-    Write-Ok "Token refresh script created at $refreshPath"
 }
 
 # ── Uninstall ───────────────────────────────────────────────────────────────
@@ -524,7 +352,7 @@ function Main {
     $wrapperPath = Create-NmhWrapper
     Install-NmhManifests -WrapperPath $wrapperPath
     Install-AuthHost
-    Inject-Tokens
+    Remove-TokenCopies
     Create-Launchers -FirefoxPath $firefoxBin
 
     Write-Banner 'Registering Firefox MCP server'
@@ -555,8 +383,7 @@ function Main {
     Write-Host "    $InstallDir\launch.bat"
     Write-Host "    $InstallDir\launch.ps1"
     Write-Host ''
-    Write-Host '  To refresh tokens from Claude Code:'
-    Write-Host "    $InstallDir\refresh-tokens.ps1"
+    Write-Host '  Sign in from the Claude sidebar: it uses your Claude Code account.'
     Write-Host ''
 }
 

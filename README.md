@@ -100,7 +100,7 @@ Browsers that allow unsigned add-ons can install the extension permanently, so i
 2. Open `about:addons`, click the gear icon, and choose **Install Add-on From File…**
 3. Select `~/.claude/firefox/claude-for-firefox.xpi` (built by the installer).
 
-The `.xpi` bundles a copy of your Claude Code tokens as a fallback, so don't share it. You don't need to rebuild it when tokens expire: the extension signs in through the [sign-in helper](#signing-in) instead.
+The `.xpi` contains no tokens; the extension signs in through the [sign-in helper](#signing-in), so there's nothing to rebuild when tokens expire.
 
 ### Using it from Claude Code
 
@@ -185,15 +185,19 @@ If the sign-in page reports a problem:
 | Your Claude Code sign-in has expired | Run `claude` so it renews its session, then click **Try again**. |
 | The sign-in helper isn't installed | Re-run the installer (it needs Node.js). |
 
-On Windows the helper reads `%USERPROFILE%\.claude\.credentials.json`; if Claude Code keeps its credentials in Credential Manager instead, the extension falls back to the tokens the installer bundled, and you can update those manually:
+### Where your tokens live
 
-```bash
-# macOS / Linux
-~/.claude/firefox/refresh-tokens.sh
+Tokens stay in Claude Code's own credential store; this project doesn't keep its own copy on disk:
 
-# Windows
-powershell -File %USERPROFILE%\.claude\firefox\refresh-tokens.ps1
-```
+| OS | Store |
+|---|---|
+| macOS | Keychain (`Claude Code-credentials`) |
+| Linux | Secret Service via `secret-tool`, or `~/.claude/.credentials.json` if Claude Code uses that |
+| Windows | Credential Manager (`Claude Code-credentials`), or `%USERPROFILE%\.claude\.credentials.json` |
+
+The helper reads them each time the extension asks, and only this extension's ID can call it. While you're signed in, the extension also holds the current access token in its own storage inside your browser profile, as any signed-in extension does.
+
+Earlier versions wrote a plaintext `firefox-injected-tokens.json` into the extension and the `.xpi`. Re-running the installer deletes that file and the old `refresh-tokens` script. If you installed an older `.xpi` permanently, install the new one from `about:addons` so the old copy in your profile is replaced.
 
 ---
 
@@ -267,7 +271,7 @@ When submitting a pull request:
 1. Run `npx web-ext lint` — no errors.
 2. Test on at least one platform (macOS, Linux, or Windows).
 3. Do not commit credentials, tokens, or personal paths.
-4. The `firefox-injected-tokens.json` file is gitignored — never include it.
+4. Never commit `firefox-injected-tokens.json` (from older installs); it's gitignored.
 
 ---
 
