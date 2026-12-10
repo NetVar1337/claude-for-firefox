@@ -71,6 +71,16 @@ The installer handles everything:
 4. Builds `~/.claude/firefox/claude-for-firefox.xpi` for [permanent install](#permanent-install-zen-twilight-developer-edition-nightly)
 5. Creates a launcher script (and a macOS app / Linux .desktop entry)
 
+### After installing
+
+1. **Load the extension in your browser.**
+   - Zen, Twilight, Developer Edition, Nightly: [install the `.xpi` permanently](#permanent-install-zen-twilight-developer-edition-nightly).
+   - Firefox release (or to skip changing `about:config`): load it temporarily from `about:debugging` ([Launch](#launch)). Repeat after each browser restart.
+2. **Open the sidebar** with **Cmd+E** / **Ctrl+E**. It signs in with your Claude Code account within a second or two. If it shows **Log in**, click it: a sign-in page opens, says "Signed in", and closes itself.
+3. **Check Claude Code can see it.** In Claude Code, ask for something in the browser, such as "open example.com and read the page title". See [Using it from Claude Code](#using-it-from-claude-code).
+
+If sign-in fails, the sign-in page says why; see [Signing in](#signing-in), or check `~/.claude/firefox/auth-host.log`.
+
 ---
 
 ## Usage
