@@ -91,6 +91,16 @@ Alternatively, load manually: navigate to `about:debugging#/runtime/this-firefox
 
 > **The launcher opens a separate browser window.** `launch.sh` uses `web-ext run`, which starts a new instance of your browser (Firefox, Zen, or Twilight) with a fresh, temporary profile: no tabs, logins, or bookmarks, and it is discarded when you press Ctrl-C. To use Claude in your everyday profile instead, stop the launcher and load the extension manually (above) in your normal browser window. Temporary add-ons are removed when the browser restarts, so repeat this after each restart.
 
+### Permanent install (Zen, Twilight, Developer Edition, Nightly)
+
+Browsers that allow unsigned add-ons can install the extension permanently, so it survives restarts and runs in your everyday profile. Firefox release and ESR always require signed add-ons, so this does not work there.
+
+1. Open `about:config` and set `xpinstall.signatures.required` to `false`.
+2. Open `about:addons`, click the gear icon, and choose **Install Add-on From File…**
+3. Select `~/.claude/firefox/claude-for-firefox.xpi` (built by the installer).
+
+The `.xpi` bundles a copy of your Claude Code tokens, so don't share it. When tokens go stale, `refresh-tokens.sh` rebuilds it; install it again from `about:addons` to pick up the new tokens.
+
 ### Keyboard shortcut
 
 **Cmd+E** (macOS) or **Ctrl+E** (Linux / Windows) toggles the Claude sidebar.
@@ -171,7 +181,7 @@ This reads current tokens from Claude Code's credential store and writes them to
 
 - **Tab groups are virtual.** Firefox has no tab group API. Groups are tracked internally for the extension's logic but do not appear as visual groupings in the tab bar.
 - **Debugger API is limited.** Actions that rely on Chrome DevTools Protocol use `scripting.executeScript` as a fallback, which covers most use cases but may behave differently for advanced DOM inspection.
-- **Temporary extension.** Firefox release builds require signed extensions. The extension loads as a temporary add-on via `web-ext` and needs to be reloaded on Firefox restart.
+- **Temporary extension on Firefox release.** Firefox release builds require signed extensions, so the extension loads as a temporary add-on and needs to be reloaded on restart. Zen, Twilight, Developer Edition, and Nightly can [install it permanently](#permanent-install-zen-twilight-developer-edition-nightly).
 - **OAuth is indirect.** Tokens come from Claude Code's session rather than a direct browser OAuth flow. You must have Claude Code installed and signed in.
 
 ---

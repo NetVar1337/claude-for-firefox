@@ -257,6 +257,17 @@ LAUNCHEOF
     ok "Launcher created at $INSTALL_DIR/launch.sh"
 }
 
+# ── Build Installable Package ──────────────────────────────────────────────
+# Gecko builds that allow unsigned add-ons (Zen, Twilight, Developer Edition,
+# Nightly) can install this .xpi permanently instead of loading it per session.
+# It bundles the current tokens, so keep it private.
+build_xpi() {
+    local xpi="$INSTALL_DIR/claude-for-firefox.xpi"
+    rm -f "$xpi"
+    (cd "$EXT_DIR" && umask 077 && zip -qr -X "$xpi" . -x '.*' '*/.*')
+    ok "Installable package built at $xpi"
+}
+
 # ── Create Token Refresh Script ────────────────────────────────────────────
 create_refresh_script() {
     cat > "$INSTALL_DIR/refresh-tokens.sh" <<'REFRESHEOF'
@@ -304,6 +315,14 @@ cat > "$TOKEN_FILE" <<EOF
 EOF
 chmod 600 "$TOKEN_FILE"
 echo "Tokens refreshed successfully."
+
+# A permanently installed .xpi carries its own copy of the tokens; rebuild it
+XPI="$HOME/.claude/firefox/claude-for-firefox.xpi"
+if [[ -f "$XPI" ]]; then
+    rm -f "$XPI"
+    (cd "$EXT_DIR" && umask 077 && zip -qr -X "$XPI" . -x '.*' '*/.*')
+    echo "Rebuilt $XPI. If you installed it permanently, reinstall it from about:addons."
+fi
 REFRESHEOF
     chmod +x "$INSTALL_DIR/refresh-tokens.sh"
     ok "Token refresh script created at $INSTALL_DIR/refresh-tokens.sh"
@@ -451,6 +470,7 @@ main() {
     create_nmh_wrapper
     install_nmh_manifests
     inject_tokens
+    build_xpi
     create_launcher
     create_refresh_script
 
@@ -470,11 +490,17 @@ main() {
     echo ""
 
     printf "${YELLOW}Next steps:${NC}\n"
-    echo "  1. Open Firefox and go to about:debugging#/runtime/this-firefox"
-    echo "  2. Click 'Load Temporary Add-on...'"
-    echo "  3. Navigate to $EXT_DIR and select manifest.json"
+    echo "  Permanent install (Zen, Twilight, Developer Edition, Nightly):"
+    echo "    1. In about:config, set xpinstall.signatures.required to false"
+    echo "    2. In about:addons, click the gear > 'Install Add-on From File...'"
+    echo "    3. Select $INSTALL_DIR/claude-for-firefox.xpi"
     echo ""
-    echo "  Or use the launcher:"
+    echo "  Temporary install (any browser, until it restarts):"
+    echo "    1. Go to about:debugging#/runtime/this-firefox"
+    echo "    2. Click 'Load Temporary Add-on...'"
+    echo "    3. Navigate to $EXT_DIR and select manifest.json"
+    echo ""
+    echo "  Or use the launcher (separate window, temporary profile):"
     echo "    $INSTALL_DIR/launch.sh"
     echo ""
     echo "  To refresh tokens from Claude Code:"
