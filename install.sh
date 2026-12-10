@@ -81,19 +81,22 @@ find_claude() {
 find_firefox() {
     case "$OS" in
         macos)
-            if [[ -d "/Applications/Firefox.app" ]]; then
-                FIREFOX_BIN="/Applications/Firefox.app/Contents/MacOS/firefox"
-                info "Found Firefox at /Applications/Firefox.app"
-            elif [[ -d "$HOME/Applications/Firefox.app" ]]; then
-                FIREFOX_BIN="$HOME/Applications/Firefox.app/Contents/MacOS/firefox"
-                info "Found Firefox at ~/Applications/Firefox.app"
-            else
-                die "Firefox not found. Install Firefox first."
+            # Firefox first, then Gecko forks: Zen and its Twilight preview builds.
+            if [[ -z "${FIREFOX_BIN:-}" ]]; then
+                local app
+                for app in Firefox.app/Contents/MacOS/firefox \
+                           Zen.app/Contents/MacOS/zen "Zen Browser.app/Contents/MacOS/zen" \
+                           Twilight.app/Contents/MacOS/zen "Zen Twilight.app/Contents/MacOS/zen"; do
+                    if [[ -x "/Applications/$app" ]]; then FIREFOX_BIN="/Applications/$app"; break; fi
+                    if [[ -x "$HOME/Applications/$app" ]]; then FIREFOX_BIN="$HOME/Applications/$app"; break; fi
+                done
             fi
+            [[ -x "${FIREFOX_BIN:-}" ]] || die "Firefox (or Zen/Twilight) not found. Install one or set FIREFOX_BIN."
+            info "Found browser: $FIREFOX_BIN"
             ;;
         linux)
-            # Any Gecko browser works (Zen, LibreWolf, ...); FIREFOX_BIN overrides.
-            FIREFOX_BIN="${FIREFOX_BIN:-$(command -v firefox || command -v zen-browser || command -v zen || command -v librewolf || true)}"
+            # Any Gecko browser works (Zen, Zen Twilight, LibreWolf, ...); FIREFOX_BIN overrides.
+            FIREFOX_BIN="${FIREFOX_BIN:-$(command -v firefox || command -v zen-browser || command -v zen || command -v zen-twilight || command -v twilight || command -v librewolf || true)}"
             [[ -x "$FIREFOX_BIN" ]] || die "Firefox (or Gecko fork) not found. Install one or set FIREFOX_BIN."
             info "Found browser: $FIREFOX_BIN"
             ;;
@@ -236,15 +239,7 @@ if [[ ! -d "$EXT_DIR" ]]; then
     exit 1
 fi
 
-case "$(uname -s)" in
-    Darwin)
-        FIREFOX="/Applications/Firefox.app/Contents/MacOS/firefox"
-        [[ ! -x "$FIREFOX" ]] && FIREFOX="$HOME/Applications/Firefox.app/Contents/MacOS/firefox"
-        ;;
-    Linux)
-        FIREFOX="${FIREFOX_BIN:-__FIREFOX_BIN__}"
-        ;;
-esac
+FIREFOX="${FIREFOX_BIN:-__FIREFOX_BIN__}"
 
 if [[ ! -x "${FIREFOX:-}" ]]; then
     echo "Error: Firefox not found." >&2
@@ -255,7 +250,9 @@ echo "Launching $FIREFOX with Claude extension..."
 # web-ext loads the unsigned extension as a temporary add-on in a fresh profile
 exec npx --yes web-ext run --firefox="$FIREFOX" --source-dir="$EXT_DIR" "$@"
 LAUNCHEOF
-    if [[ "$OS" == linux ]]; then sed -i "s|__FIREFOX_BIN__|$FIREFOX_BIN|" "$INSTALL_DIR/launch.sh"; fi
+    # BSD and GNU sed disagree on -i, so rewrite via a temp file
+    sed "s|__FIREFOX_BIN__|$FIREFOX_BIN|" "$INSTALL_DIR/launch.sh" > "$INSTALL_DIR/launch.sh.tmp"
+    mv "$INSTALL_DIR/launch.sh.tmp" "$INSTALL_DIR/launch.sh"
     chmod +x "$INSTALL_DIR/launch.sh"
     ok "Launcher created at $INSTALL_DIR/launch.sh"
 }

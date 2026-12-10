@@ -43,7 +43,7 @@ Claude for Firefox lets Claude work directly in your browser. Open the sidebar, 
 
 ### Prerequisites
 
-- **Firefox 128** or later
+- **Firefox 128** or later, or a Gecko fork such as [Zen](https://zen-browser.app) or its Twilight preview builds (the installer looks for Firefox first, then Zen, then Twilight; set `FIREFOX_BIN` to pick a specific browser)
 - **Claude Code** installed and signed in — `claude --version` to verify
 - **Node.js 18+** — provides `npx` for the [web-ext](https://github.com/nichochar/web-ext) launcher
 

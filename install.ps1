@@ -88,10 +88,20 @@ function Find-Claude {
 
 # ── Find Firefox ────────────────────────────────────────────────────────────
 function Find-Firefox {
-    # Standard paths
+    # FIREFOX_BIN overrides detection (e.g. to pick Zen Twilight over Firefox)
+    if ($env:FIREFOX_BIN -and (Test-Path $env:FIREFOX_BIN)) {
+        Write-Info "Using FIREFOX_BIN: $env:FIREFOX_BIN"
+        return $env:FIREFOX_BIN
+    }
+
+    # Standard paths: Firefox first, then Gecko forks (Zen and its Twilight preview builds)
     $candidates = @(
         "${env:ProgramFiles}\Mozilla Firefox\firefox.exe",
-        "${env:ProgramFiles(x86)}\Mozilla Firefox\firefox.exe"
+        "${env:ProgramFiles(x86)}\Mozilla Firefox\firefox.exe",
+        "${env:ProgramFiles}\Zen Browser\zen.exe",
+        "${env:LOCALAPPDATA}\Zen Browser\zen.exe",
+        "${env:ProgramFiles}\Zen Twilight\zen.exe",
+        "${env:LOCALAPPDATA}\Zen Twilight\zen.exe"
     )
 
     foreach ($c in $candidates) {
@@ -136,7 +146,13 @@ function Find-Firefox {
         return $inPathExe.Source
     }
 
-    Exit-Fatal "Firefox not found. Install Firefox first."
+    $inPathZen = Get-Command zen.exe -ErrorAction SilentlyContinue
+    if ($inPathZen) {
+        Write-Info "Found Zen in PATH: $($inPathZen.Source)"
+        return $inPathZen.Source
+    }
+
+    Exit-Fatal "Firefox (or Zen/Twilight) not found. Install one or set FIREFOX_BIN."
 }
 
 # ── Inject OAuth Tokens ────────────────────────────────────────────────────
