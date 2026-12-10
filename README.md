@@ -89,6 +89,8 @@ open ~/Applications/Claude\ Firefox.app
 
 Alternatively, load manually: navigate to `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and select `manifest.json` from `~/.claude/firefox/extension/`.
 
+> **The launcher opens a separate browser window.** `launch.sh` uses `web-ext run`, which starts a new instance of your browser (Firefox, Zen, or Twilight) with a fresh, temporary profile: no tabs, logins, or bookmarks, and it is discarded when you press Ctrl-C. To use Claude in your everyday profile instead, stop the launcher and load the extension manually (above) in your normal browser window. Temporary add-ons are removed when the browser restarts, so repeat this after each restart.
+
 ### Keyboard shortcut
 
 **Cmd+E** (macOS) or **Ctrl+E** (Linux / Windows) toggles the Claude sidebar.
