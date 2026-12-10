@@ -25,6 +25,7 @@ $ExtId             = 'claude-for-firefox@anthropic.community'
 $ChromeExtId       = 'fcoeoabgfenejglbffodgkkbkcdhcgfn'
 $NmhNameBrowser    = 'com.anthropic.claude_browser_extension'
 $NmhNameCode       = 'com.anthropic.claude_code_browser_extension'
+$NmhNameAuth       = 'claude_for_firefox.auth'
 $InstallDir        = Join-Path $env:USERPROFILE '.claude\firefox'
 $ExtDir            = Join-Path $InstallDir 'extension'
 $NmhDir            = Join-Path $InstallDir 'nmh'
@@ -312,6 +313,38 @@ function Install-NmhManifests {
     }
 }
 
+# ── Install Sign-in Helper ─────────────────────────────────────────────────
+# Lets the extension fetch Claude Code's current tokens itself, so signing in
+# works from the sidebar without running refresh-tokens.
+function Install-AuthHost {
+    Write-Banner 'Installing Sign-in Helper'
+
+    $NodeBin = (Get-Command node -ErrorAction Stop).Source
+    Copy-Item -Path (Join-Path $PSScriptRoot 'native\firefox-auth-host.mjs') -Destination $InstallDir -Force
+
+    $wrapperPath = Join-Path $InstallDir 'firefox-auth-host.bat'
+    $wrapperContent = @"
+@echo off
+"$NodeBin" "$InstallDir\firefox-auth-host.mjs" 2>>"%~dp0auth-host.log"
+exit /b %ERRORLEVEL%
+"@
+    Set-Content -Path $wrapperPath -Value $wrapperContent -Encoding ASCII
+
+    $manifestPath = Join-Path $NmhDir "$NmhNameAuth.json"
+    @{
+        name               = $NmhNameAuth
+        description        = 'Claude for Firefox sign-in helper'
+        path               = $wrapperPath
+        type               = 'stdio'
+        allowed_extensions = @($ExtId)
+    } | ConvertTo-Json -Depth 5 | Set-Content -Path $manifestPath -Encoding UTF8
+
+    $regPath = "HKCU:\Software\Mozilla\NativeMessagingHosts\$NmhNameAuth"
+    New-Item -Path $regPath -Force | Out-Null
+    Set-ItemProperty -Path $regPath -Name '(Default)' -Value $manifestPath
+    Write-Ok "Sign-in helper installed: $manifestPath"
+}
+
 # ── Create Launcher Scripts ────────────────────────────────────────────────
 function Create-Launchers {
     param([string]$FirefoxPath)
@@ -437,7 +470,7 @@ function Do-Uninstall {
     Write-Banner 'Uninstalling Claude for Firefox'
 
     # Remove registry keys
-    foreach ($nmhName in @($NmhNameBrowser, $NmhNameCode)) {
+    foreach ($nmhName in @($NmhNameBrowser, $NmhNameCode, $NmhNameAuth)) {
         $regPath = "HKCU:\Software\Mozilla\NativeMessagingHosts\$nmhName"
         if (Test-Path $regPath) {
             Remove-Item -Path $regPath -Force -Recurse
@@ -490,6 +523,7 @@ function Main {
 
     $wrapperPath = Create-NmhWrapper
     Install-NmhManifests -WrapperPath $wrapperPath
+    Install-AuthHost
     Inject-Tokens
     Create-Launchers -FirefoxPath $firefoxBin
 

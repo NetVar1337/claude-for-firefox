@@ -99,7 +99,7 @@ Browsers that allow unsigned add-ons can install the extension permanently, so i
 2. Open `about:addons`, click the gear icon, and choose **Install Add-on From File…**
 3. Select `~/.claude/firefox/claude-for-firefox.xpi` (built by the installer).
 
-The `.xpi` bundles a copy of your Claude Code tokens, so don't share it. When tokens go stale, `refresh-tokens.sh` rebuilds it; install it again from `about:addons` to pick up the new tokens.
+The `.xpi` bundles a copy of your Claude Code tokens as a fallback, so don't share it. You don't need to rebuild it when tokens expire: the extension signs in through the [sign-in helper](#signing-in) instead.
 
 ### Keyboard shortcut
 
@@ -157,13 +157,23 @@ Firefox does not support all Chrome extension APIs. This port includes a compati
 
 ### OAuth
 
-Anthropic's OAuth server only accepts `chrome-extension://` redirect URIs, which Firefox cannot produce. Instead of the browser OAuth flow, the installer reads tokens from Claude Code's existing authenticated session (stored in the OS keychain) and injects them into the extension's storage. A periodic refresh check keeps them current.
+Anthropic's OAuth server only accepts `chrome-extension://` redirect URIs, which Firefox cannot produce. Instead of the browser OAuth flow, the extension signs in with Claude Code's existing session (stored in the OS keychain) through a small native messaging host, `claude_for_firefox.auth` (`native/firefox-auth-host.mjs`). Only this extension's ID is allowed to call it. The extension asks it for tokens on startup, every few minutes when they are close to expiring, and when you click **Log in**.
 
 ---
 
-## Token refresh
+## Signing in
 
-Tokens bootstrapped from Claude Code expire periodically. When authentication errors appear in the sidebar, refresh them:
+The extension signs in with your Claude Code account automatically. If it isn't signed in, click **Log in** in the sidebar: a sign-in page opens, fetches your current Claude Code session, and closes itself.
+
+If the sign-in page reports a problem:
+
+| Message | Fix |
+|---|---|
+| Claude Code isn't signed in | Run `claude` in a terminal, sign in with `/login`, then click **Try again**. |
+| Your Claude Code sign-in has expired | Run `claude` so it renews its session, then click **Try again**. |
+| The sign-in helper isn't installed | Re-run the installer (it needs Node.js). |
+
+On Windows the helper reads `%USERPROFILE%\.claude\.credentials.json`; if Claude Code keeps its credentials in Credential Manager instead, the extension falls back to the tokens the installer bundled, and you can update those manually:
 
 ```bash
 # macOS / Linux
@@ -172,8 +182,6 @@ Tokens bootstrapped from Claude Code expire periodically. When authentication er
 # Windows
 powershell -File %USERPROFILE%\.claude\firefox\refresh-tokens.ps1
 ```
-
-This reads current tokens from Claude Code's credential store and writes them to `firefox-injected-tokens.json`. The extension picks up new tokens automatically.
 
 ---
 
@@ -192,7 +200,7 @@ This reads current tokens from Claude Code's credential store and writes them to
 |---|---|
 | Sidebar doesn't appear | Check Firefox 128+. Open `about:debugging` for load errors. Verify `manifest.json` exists. |
 | "Native messaging host not found" | Re-run the installer. Check the NMH directory for your OS (see table below). |
-| Authentication errors | Run `refresh-tokens.sh`. Make sure Claude Code is signed in (`claude` in terminal). |
+| Authentication errors | Click **Log in** in the sidebar. Make sure Claude Code is signed in (`claude` in terminal). See [Signing in](#signing-in). |
 | Agent actions fail | Some sites block content script injection. Check browser console (Ctrl+Shift+J). |
 | `web-ext` errors | Ensure Node.js 18+ is installed. Run `npx web-ext lint` to check for manifest issues. |
 

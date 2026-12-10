@@ -19,6 +19,7 @@ EXT_ID="claude-for-firefox@anthropic.community"
 CHROME_EXT_ID="fcoeoabgfenejglbffodgkkbkcdhcgfn"
 NMH_NAME_BROWSER="com.anthropic.claude_browser_extension"
 NMH_NAME_CODE="com.anthropic.claude_code_browser_extension"
+NMH_NAME_AUTH="claude_for_firefox.auth"
 INSTALL_DIR="$HOME/.claude/firefox"
 EXT_DIR="$INSTALL_DIR/extension"
 
@@ -222,6 +223,48 @@ NMHEOF
     done
 }
 
+# ── Install Sign-in Helper ──────────────────────────────────────────────────
+# Lets the extension fetch Claude Code's current tokens itself, so signing in
+# works from the sidebar without running refresh-tokens.sh.
+install_auth_host() {
+    banner "Installing Sign-in Helper"
+
+    local node_bin
+    node_bin="$(command -v node || true)"
+    if [[ -z "$node_bin" ]]; then
+        warn "Node.js not found; skipping sign-in helper. Use refresh-tokens.sh to update tokens."
+        return
+    fi
+
+    if [[ ! -f "$EXT_DIR/native/firefox-auth-host.mjs" ]]; then
+        warn "native/firefox-auth-host.mjs not found; skipping sign-in helper."
+        return
+    fi
+    cp "$EXT_DIR/native/firefox-auth-host.mjs" "$INSTALL_DIR/"
+    # Browsers start native hosts with a minimal PATH, so pin node's location
+    cat > "$INSTALL_DIR/firefox-auth-host" <<AUTHEOF
+#!/usr/bin/env bash
+exec "$node_bin" "$INSTALL_DIR/firefox-auth-host.mjs" 2>>"$INSTALL_DIR/auth-host.log"
+AUTHEOF
+    chmod +x "$INSTALL_DIR/firefox-auth-host"
+
+    local manifest_path="$NMH_DIR/$NMH_NAME_AUTH.json"
+    cat > "$manifest_path" <<NMHEOF
+{
+  "name": "$NMH_NAME_AUTH",
+  "description": "Claude for Firefox sign-in helper",
+  "path": "$INSTALL_DIR/firefox-auth-host",
+  "type": "stdio",
+  "allowed_extensions": ["$EXT_ID"]
+}
+NMHEOF
+    if [[ "$OS" == linux && -d "$HOME/.zen" ]]; then
+        mkdir -p "$HOME/.zen/native-messaging-hosts"
+        cp "$manifest_path" "$HOME/.zen/native-messaging-hosts/"
+    fi
+    ok "Sign-in helper installed: $manifest_path"
+}
+
 # ── Create Launcher Script ──────────────────────────────────────────────────
 create_launcher() {
     banner "Creating Launcher"
@@ -321,7 +364,7 @@ XPI="$HOME/.claude/firefox/claude-for-firefox.xpi"
 if [[ -f "$XPI" ]]; then
     rm -f "$XPI"
     (cd "$EXT_DIR" && umask 077 && zip -qr -X "$XPI" . -x '.*' '*/.*')
-    echo "Rebuilt $XPI. If you installed it permanently, reinstall it from about:addons."
+    echo "Rebuilt $XPI (its bundled tokens are only a fallback for the sign-in helper)."
 fi
 REFRESHEOF
     chmod +x "$INSTALL_DIR/refresh-tokens.sh"
@@ -397,7 +440,7 @@ do_uninstall() {
     set_nmh_dir
 
     # Remove NMH manifests
-    for nmh_name in "$NMH_NAME_BROWSER" "$NMH_NAME_CODE"; do
+    for nmh_name in "$NMH_NAME_BROWSER" "$NMH_NAME_CODE" "$NMH_NAME_AUTH"; do
         for mf in "$NMH_DIR/$nmh_name.json" "$HOME/.zen/native-messaging-hosts/$nmh_name.json"; do
             if [[ -f "$mf" ]]; then
                 rm -f "$mf"
@@ -469,6 +512,7 @@ main() {
 
     create_nmh_wrapper
     install_nmh_manifests
+    install_auth_host
     inject_tokens
     build_xpi
     create_launcher
@@ -503,7 +547,8 @@ main() {
     echo "  Or use the launcher (separate window, temporary profile):"
     echo "    $INSTALL_DIR/launch.sh"
     echo ""
-    echo "  To refresh tokens from Claude Code:"
+    echo "  Sign in from the Claude sidebar: it uses your Claude Code account."
+    echo "  If the sign-in helper was skipped, refresh tokens manually with:"
     echo "    $INSTALL_DIR/refresh-tokens.sh"
     echo ""
 
