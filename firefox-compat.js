@@ -381,6 +381,8 @@
   // Page-side implementations of the CDP Input domain, run through scripting.executeScript
   async function pageInput(tabId, func, params) {
     const [injected] = await browser.scripting.executeScript({ target: { tabId }, func, args: [params || {}] });
+    // Firefox reports a throwing script here instead of rejecting
+    if (injected && injected.error) throw new Error(injected.error.message || String(injected.error));
     return injected && injected.result;
   }
 
@@ -396,15 +398,42 @@
     if (p.type === 'mouseMoved') {
       fire('pointermove', PointerEvent); fire('mousemove');
     } else if (p.type === 'mousePressed') {
-      fire('pointerdown', PointerEvent); fire('mousedown');
+      fire('pointerdown', PointerEvent);
+      const proceed = fire('mousedown');
       const focusable = el.closest('a[href],button,input,select,textarea,summary,[tabindex],[contenteditable]');
       if (focusable && focusable.focus) focusable.focus();
+      // A synthetic mousedown does not move the text cursor, so put it where the click landed
+      if (proceed && button === 0 && el.isContentEditable) {
+        const caret = document.caretPositionFromPoint(p.x, p.y);
+        if (caret) getSelection().collapse(caret.offsetNode, caret.offset);
+      }
     } else if (p.type === 'mouseReleased') {
       fire('pointerup', PointerEvent); fire('mouseup');
       if (button === 2) fire('contextmenu');
       else {
+        // Synthetic clicks carry no user activation, so the popup blocker silently drops any link that
+        // opens a new tab, including untargeted cross-site links that Zen sends to a new tab itself.
+        const modified = init.ctrlKey || init.shiftKey || init.altKey || init.metaKey;
+        const link = button === 0 && !modified ? el.closest('a[href],area[href]') : null;
+        const followable = link && /^https?:$/.test(link.protocol) && !link.hasAttribute('download');
+        const ownTarget = followable ? link.getAttribute('target') : null;
+        const target = followable ? ownTarget ?? document.querySelector('base[target]')?.getAttribute('target') ?? '' : null;
+        let newTabUrl;
+        const claimNewTab = (event) => {
+          if (event.defaultPrevented) return;
+          event.preventDefault();
+          newTabUrl = link.href;
+        };
+        if (target === '') link.setAttribute('target', '_self');
+        if (target === '_blank') window.addEventListener('click', claimNewTab);
         fire('click');
+        window.removeEventListener('click', claimNewTab);
+        if (target === '') {
+          if (ownTarget === null) link.removeAttribute('target');
+          else link.setAttribute('target', ownTarget);
+        }
         if (p.clickCount === 2) fire('dblclick');
+        return { newTabUrl };
       }
     } else if (p.type === 'mouseWheel') {
       el.dispatchEvent(new WheelEvent('wheel', { ...init, deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 }));
@@ -412,24 +441,34 @@
     }
   }
 
-  function insertTextInPage(p) {
-    const el = document.activeElement;
-    if (!el) return;
+  // Covers both Input.insertText and Input.dispatchKeyEvent: executeScript serialises only this function,
+  // so it cannot call anything declared outside itself.
+  function keyboardInPage(p) {
+    const el = document.activeElement || document.body;
+    const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+    const editable = field || el.isContentEditable;
+    // focus() in a background tab leaves no cursor, and execCommand silently does nothing without one
     if (el.isContentEditable) {
-      document.execCommand('insertText', false, p.text);
-    } else if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      const selection = getSelection();
+      if (!selection.rangeCount || !el.contains(selection.anchorNode)) {
+        selection.selectAllChildren(el);
+        selection.collapseToEnd();
+      }
+    }
+    // email and number inputs have no selection, and setSelectionRange throws on them
+    const splice = (start, end, text, inputType) => {
       const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-      const start = el.selectionStart == null ? el.value.length : el.selectionStart;
-      const end = el.selectionEnd == null ? el.value.length : el.selectionEnd;
-      setter.call(el, el.value.slice(0, start) + p.text + el.value.slice(end));
-      el.setSelectionRange && el.setSelectionRange(start + p.text.length, start + p.text.length);
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: p.text, inputType: 'insertText' }));
-    }
-  }
+      setter.call(el, el.value.slice(0, start) + text + el.value.slice(end));
+      if (el.selectionStart != null) el.setSelectionRange(start + text.length, start + text.length);
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text || null, inputType }));
+    };
+    const insert = (text) => {
+      if (el.isContentEditable) document.execCommand('insertText', false, text);
+      else if (field) splice(el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, text, 'insertText');
+    };
+    if (p.type === 'insertText') return insert(p.text);
 
-  function dispatchKeyInPage(p) {
-    const el = document.activeElement || document.body;
     const init = {
       bubbles: true, cancelable: true, composed: true, key: p.key, code: p.code,
       ctrlKey: !!(p.modifiers & 2), shiftKey: !!(p.modifiers & 8), altKey: !!(p.modifiers & 1), metaKey: !!(p.modifiers & 4),
@@ -437,24 +476,29 @@
     const type = p.type === 'keyUp' ? 'keyup' : p.type === 'char' ? 'keypress' : 'keydown';
     const proceed = el.dispatchEvent(new KeyboardEvent(type, init));
     if (!proceed || p.type === 'keyUp') return;
-    const editable = el.isContentEditable || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
-    if (p.text && p.type !== 'rawKeyDown' && editable && !(p.modifiers & 6)) {
-      insertTextInPage({ text: p.text });
+    // Enter arrives with text "\r", so it has to be handled before ordinary text
+    if (p.key === 'Enter') {
+      if (el instanceof HTMLTextAreaElement || el.isContentEditable) insert('\n');
+      else if (el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement || /^(button|submit|reset)$/.test(el.type)) el.click();
+      else if (el instanceof HTMLInputElement && el.form) el.form.requestSubmit();
+    } else if (p.text && p.type !== 'rawKeyDown' && editable && !(p.modifiers & 6)) {
+      insert(p.text);
     } else if (p.key === 'Backspace' && editable) {
       if (el.isContentEditable) document.execCommand('delete');
       else {
-        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-        const start = el.selectionStart, end = el.selectionEnd;
-        const from = start === end ? Math.max(0, start - 1) : start;
-        setter.call(el, el.value.slice(0, from) + el.value.slice(end));
-        el.setSelectionRange(from, from);
-        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+        const start = el.selectionStart ?? el.value.length;
+        const end = el.selectionEnd ?? start;
+        splice(start === end ? Math.max(0, start - 1) : start, end, '', 'deleteContentBackward');
       }
-    } else if (p.key === 'Enter' && p.type !== 'rawKeyDown') {
-      if (el instanceof HTMLTextAreaElement || el.isContentEditable) insertTextInPage({ text: '\n' });
-      else if (el instanceof HTMLInputElement && el.form) el.form.requestSubmit();
-      else if (el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement) el.click();
+    }
+  }
+
+  // Opens a clicked new-tab link next to its opener, in the same tab group
+  async function openLinkedTab(openerTabId, url) {
+    const opener = await chrome.tabs.get(openerTabId);
+    const tab = await browser.tabs.create({ url, openerTabId, windowId: opener.windowId, active: opener.active });
+    if (opener.groupId !== TAB_GROUP_ID_NONE) {
+      await chrome.tabs.group({ tabIds: tab.id, groupId: opener.groupId });
     }
   }
 
@@ -517,25 +561,32 @@
         }
 
         if (method === 'Input.dispatchMouseEvent') {
-          await pageInput(tabId, dispatchMouseInPage, commandParams);
+          const outcome = await pageInput(tabId, dispatchMouseInPage, commandParams);
+          if (outcome && outcome.newTabUrl) await openLinkedTab(tabId, outcome.newTabUrl);
           return {};
         }
 
         if (method === 'Input.dispatchKeyEvent') {
-          await pageInput(tabId, dispatchKeyInPage, commandParams);
+          await pageInput(tabId, keyboardInPage, commandParams);
           return {};
         }
 
         if (method === 'Input.insertText') {
-          await pageInput(tabId, insertTextInPage, commandParams);
+          await pageInput(tabId, keyboardInPage, { ...commandParams, type: 'insertText' });
           return {};
         }
 
         if (method === 'Page.captureScreenshot') {
           try {
-            const dataUrl = await browser.tabs.captureTab(tabId, {
-              format: (commandParams && commandParams.format) || 'png',
-            });
+            const options = { format: (commandParams && commandParams.format) || 'png' };
+            // The caller maps click coordinates from the size it asked for, so the clip must be honoured
+            const clip = commandParams && commandParams.clip;
+            if (clip) {
+              const pixelRatio = await pageInput(tabId, () => window.devicePixelRatio);
+              options.rect = { x: clip.x, y: clip.y, width: clip.width, height: clip.height };
+              options.scale = (clip.scale || 1) * pixelRatio;
+            }
+            const dataUrl = await browser.tabs.captureTab(tabId, options);
             // Strip "data:image/...;base64," prefix
             const base64 = dataUrl.replace(/^data:[^;]+;base64,/, '');
             return { data: base64 };
