@@ -45,7 +45,7 @@ Claude for Firefox lets Claude work directly in your browser. Open the sidebar, 
 
 - **Firefox 128** or later, or a Gecko fork such as [Zen](https://zen-browser.app) or its Twilight preview builds (the installer looks for Firefox first, then Zen, then Twilight; set `FIREFOX_BIN` to pick a specific browser)
 - **Claude Code** installed and signed in — `claude --version` to verify
-- **Node.js 18+** — provides `npx` for the [web-ext](https://github.com/nichochar/web-ext) launcher
+- **Node.js 18+** — runs the sign-in helper and provides `npx` for the [web-ext](https://github.com/nichochar/web-ext) launcher
 
 ### macOS / Linux
 
@@ -67,8 +67,9 @@ The installer handles everything:
 
 1. Copies extension files to `~/.claude/firefox/extension/`
 2. Registers native messaging hosts for Claude Code and Claude Desktop
-3. Bootstraps OAuth tokens from your Claude Code session
-4. Creates a launcher script (and a macOS app / Linux .desktop entry)
+3. Installs the sign-in helper, so the extension signs in with your Claude Code account
+4. Builds `~/.claude/firefox/claude-for-firefox.xpi` for [permanent install](#permanent-install-zen-twilight-developer-edition-nightly)
+5. Creates a launcher script (and a macOS app / Linux .desktop entry)
 
 ---
 
@@ -101,6 +102,16 @@ Browsers that allow unsigned add-ons can install the extension permanently, so i
 
 The `.xpi` bundles a copy of your Claude Code tokens as a fallback, so don't share it. You don't need to rebuild it when tokens expire: the extension signs in through the [sign-in helper](#signing-in) instead.
 
+### Using it from Claude Code
+
+Once the extension is loaded and the browser is running, ask Claude Code to do things in the browser, in any session:
+
+- "Open localhost:3000 and check the console for errors"
+- "Fill out the signup form on my dev site with test data"
+- "Summarise the open issues on this repo's GitHub page"
+
+Claude works in its own group of tabs and leaves your other tabs alone. If Claude for Chrome is also connected, Claude asks which browser to use.
+
 ### Keyboard shortcut
 
 **Cmd+E** (macOS) or **Ctrl+E** (Linux / Windows) toggles the Claude sidebar.
@@ -113,14 +124,15 @@ Or open it via the menu: **View > Sidebar > Claude**.
 
 Claude Code discovers the extension automatically through native messaging — no extra configuration needed.
 
-The installer registers two native messaging hosts:
+The installer registers three native messaging hosts:
 
 | Host | Purpose |
 |---|---|
 | `com.anthropic.claude_code_browser_extension` | Claude Code build-test-fix loop |
 | `com.anthropic.claude_browser_extension` | Claude Desktop / Cowork browser control |
+| `claude_for_firefox.auth` | Sign-in helper: hands the extension Claude Code's current tokens ([Signing in](#signing-in)) |
 
-Both point to the same wrapper script that runs `claude --chrome-native-host`. The flag name says "chrome" but the protocol is browser-agnostic — it works identically for Firefox.
+The first two point to the same wrapper script that runs `claude --chrome-native-host`. The flag name says "chrome" but the protocol is browser-agnostic — it works identically for Firefox.
 
 ### How discovery works
 
@@ -151,7 +163,7 @@ Firefox does not support all Chrome extension APIs. This port includes a compati
 | `chrome.tabGroups` | Storage-backed virtual groups | `firefox-compat.js` |
 | `chrome.offscreen` | Background page (no-op shim) | `firefox-offscreen-shim.js` |
 | `chrome.debugger` | `scripting.executeScript` fallback | `firefox-compat.js` |
-| `chrome.identity` | Token bootstrap from Claude Code | `firefox-token-injector.js` |
+| `chrome.identity` | Sign-in via Claude Code's session | `firefox-token-injector.js`, `firefox-login.html` |
 | `externally_connectable` | Content script message relay | `firefox-claude-ai-bridge.js` |
 | Service Worker | Background event page (module) | `firefox-bg-loader.js` |
 
@@ -203,6 +215,8 @@ powershell -File %USERPROFILE%\.claude\firefox\refresh-tokens.ps1
 | Authentication errors | Click **Log in** in the sidebar. Make sure Claude Code is signed in (`claude` in terminal). See [Signing in](#signing-in). |
 | Agent actions fail | Some sites block content script injection. Check browser console (Ctrl+Shift+J). |
 | `web-ext` errors | Ensure Node.js 18+ is installed. Run `npx web-ext lint` to check for manifest issues. |
+| Sign-in page keeps failing | Check `~/.claude/firefox/auth-host.log`, and the extension console (`about:debugging` → **Inspect**, filter `[Claude Firefox Token]`). |
+| "The connected browser is more recent … than your Zen" in `about:debugging` | Harmless on Zen and Twilight: they report their own version (e.g. 1.26t) next to the Firefox engine version (e.g. 161.0). If the build IDs match, it's the same browser. |
 
 **Native messaging host directories:**
 
@@ -224,7 +238,8 @@ claude-for-firefox/
   firefox-bg-loader.js           Background script entry point
   firefox-compat.js              Chrome -> Firefox API shim layer
   firefox-compat-content.js      Content script shim (minimal)
-  firefox-token-injector.js      Token lifecycle manager
+  firefox-token-injector.js      Token lifecycle manager and sign-in
+  firefox-login.html / .js       Sign-in page opened by the sidebar's Log in button
   firefox-oauth-interceptor.js   chrome-extension:// URL interceptor
   firefox-action-handler.js      Toolbar button -> sidebar toggle
   firefox-offscreen-shim.js      Audio playback shim
@@ -233,6 +248,9 @@ claude-for-firefox/
   sidepanel.html                 Sidebar UI
   options.html                   Extension options
   pairing.html                   Claude Desktop pairing
+  native/firefox-auth-host.mjs   Sign-in helper (native messaging host)
+  native/firefox-host.mjs        Bundled native host (Windows)
+  native/firefox-mcp.mjs         MCP server registered as `firefox` (Windows)
   assets/                        JS, CSS, fonts (from Chrome v1.0.70)
   i18n/                          11 languages
   sounds/                        Notification audio
@@ -263,8 +281,8 @@ This is an unofficial community project and is not affiliated with or endorsed b
 
 ## Running alongside Claude for Chrome
 
-Claude Code's built-in `claude --chrome-native-host` listens on one fixed pipe per user, so a second browser cannot share it, and the claude.ai bridge rejects the `moz-extension://` origin. The installer therefore bundles its own native host (`native/firefox-host.mjs`, own pipe `claude-firefox-bridge-<user>`) and an MCP server (`native/firefox-mcp.mjs`) that it registers with Claude Code as `firefox`.
+Claude Code's built-in `claude --chrome-native-host` listens on one fixed pipe per user, so a second browser cannot share it, and the claude.ai bridge rejects the `moz-extension://` origin. On Windows, the installer therefore bundles its own native host (`native/firefox-host.mjs`, own pipe `claude-firefox-bridge-<user>`) and an MCP server (`native/firefox-mcp.mjs`) that it registers with Claude Code as `firefox`.
 
-Chrome keeps using the `claude-in-chrome` tools; Firefox is driven with `mcp__firefox__*` tools (`tabs_context_mcp`, `navigate`, `computer`, `read_page`, `find`, `get_page_text`, `javascript_tool`, ...) which take the same arguments. Both can be used in the same session.
+On macOS and Linux the extension uses Claude Code's built-in host, so Firefox shows up in the same `claude-in-chrome` tools as Chrome. On Windows, Chrome keeps using the `claude-in-chrome` tools; Firefox is driven with `mcp__firefox__*` tools (`tabs_context_mcp`, `navigate`, `computer`, `read_page`, `find`, `get_page_text`, `javascript_tool`, ...) which take the same arguments. Both can be used in the same session.
 
 The Firefox host logs to `~/.claude/firefox/host.log`.
