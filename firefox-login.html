@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign in — Claude</title>
+  <style>
+    :root {
+      --bg: #f9f5ef;
+      --fg: #1a1a1a;
+      --accent: #d97706;
+      --success: #16a34a;
+      --error: #dc2626;
+      --muted: #6b7280;
+      --card: #ffffff;
+      --border: #e5e1db;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1a1715;
+        --fg: #e5e1db;
+        --card: #262220;
+        --border: #3d3835;
+      }
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 1rem;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 2rem;
+      max-width: 420px;
+      width: 100%;
+      text-align: center;
+    }
+    .icon {
+      font-size: 2.5rem;
+      margin-bottom: 1rem;
+    }
+    h1 {
+      font-size: 1.25rem;
+      font-weight: 600;
+      margin-bottom: 0.5rem;
+    }
+    p {
+      color: var(--muted);
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.85em;
+      color: var(--fg);
+    }
+    button {
+      margin-top: 1.25rem;
+      padding: 0.6rem 1.25rem;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { filter: brightness(1.08); }
+    [hidden] { display: none; }
+    .success h1 { color: var(--success); }
+    .error h1 { color: var(--error); }
+    .spinner {
+      width: 32px; height: 32px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 1rem;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="card" id="status">
+    <div class="spinner" id="spinner"></div>
+    <div class="icon" id="icon" hidden></div>
+    <h1 id="title">Signing in with Claude Code…</h1>
+    <p id="detail">Claude for Firefox uses the account you're signed in to in Claude Code.</p>
+    <button id="retry" hidden>Try again</button>
+  </div>
+  <script src="firefox-login.js"></script>
+</body>
+</html>

@@ -19,6 +19,7 @@ EXT_ID="claude-for-firefox@anthropic.community"
 CHROME_EXT_ID="fcoeoabgfenejglbffodgkkbkcdhcgfn"
 NMH_NAME_BROWSER="com.anthropic.claude_browser_extension"
 NMH_NAME_CODE="com.anthropic.claude_code_browser_extension"
+NMH_NAME_AUTH="claude_for_firefox.auth"
 INSTALL_DIR="$HOME/.claude/firefox"
 EXT_DIR="$INSTALL_DIR/extension"
 
@@ -81,86 +82,26 @@ find_claude() {
 find_firefox() {
     case "$OS" in
         macos)
-            if [[ -d "/Applications/Firefox.app" ]]; then
-                FIREFOX_BIN="/Applications/Firefox.app/Contents/MacOS/firefox"
-                info "Found Firefox at /Applications/Firefox.app"
-            elif [[ -d "$HOME/Applications/Firefox.app" ]]; then
-                FIREFOX_BIN="$HOME/Applications/Firefox.app/Contents/MacOS/firefox"
-                info "Found Firefox at ~/Applications/Firefox.app"
-            else
-                die "Firefox not found. Install Firefox first."
+            # Firefox first, then Gecko forks: Zen and its Twilight preview builds.
+            if [[ -z "${FIREFOX_BIN:-}" ]]; then
+                local app
+                for app in Firefox.app/Contents/MacOS/firefox \
+                           Zen.app/Contents/MacOS/zen "Zen Browser.app/Contents/MacOS/zen" \
+                           Twilight.app/Contents/MacOS/zen "Zen Twilight.app/Contents/MacOS/zen"; do
+                    if [[ -x "/Applications/$app" ]]; then FIREFOX_BIN="/Applications/$app"; break; fi
+                    if [[ -x "$HOME/Applications/$app" ]]; then FIREFOX_BIN="$HOME/Applications/$app"; break; fi
+                done
             fi
+            [[ -x "${FIREFOX_BIN:-}" ]] || die "Firefox (or Zen/Twilight) not found. Install one or set FIREFOX_BIN."
+            info "Found browser: $FIREFOX_BIN"
             ;;
         linux)
-            # Any Gecko browser works (Zen, LibreWolf, ...); FIREFOX_BIN overrides.
-            FIREFOX_BIN="${FIREFOX_BIN:-$(command -v firefox || command -v zen-browser || command -v zen || command -v librewolf || true)}"
+            # Any Gecko browser works (Zen, Zen Twilight, LibreWolf, ...); FIREFOX_BIN overrides.
+            FIREFOX_BIN="${FIREFOX_BIN:-$(command -v firefox || command -v zen-browser || command -v zen || command -v zen-twilight || command -v twilight || command -v librewolf || true)}"
             [[ -x "$FIREFOX_BIN" ]] || die "Firefox (or Gecko fork) not found. Install one or set FIREFOX_BIN."
             info "Found browser: $FIREFOX_BIN"
             ;;
     esac
-}
-
-# ── Inject OAuth Tokens ────────────────────────────────────────────────────
-inject_tokens() {
-    banner "Injecting OAuth Tokens"
-
-    local raw_creds=""
-    case "$OS" in
-        macos)
-            raw_creds="$(security find-generic-password -s 'Claude Code-credentials' -w 2>/dev/null || true)"
-            ;;
-        linux)
-            raw_creds="$(secret-tool lookup service 'Claude Code-credentials' 2>/dev/null || true)"
-            # Claude Code on Linux usually stores credentials in a file, not the keyring
-            [[ -z "$raw_creds" && -f "$HOME/.claude/.credentials.json" ]] && raw_creds="$(<"$HOME/.claude/.credentials.json")"
-            ;;
-    esac
-
-    if [[ -z "$raw_creds" ]]; then
-        warn "Could not read Claude Code credentials from system keychain."
-        warn "Run 'claude' at least once to log in, then re-run this installer"
-        warn "  or run ~/.claude/firefox/refresh-tokens.sh later."
-        return 0
-    fi
-
-    # Parse the OAuth JSON and extract just what we need
-    local access_token refresh_token expires_at
-    access_token="$(printf '%s' "$raw_creds" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-o = d.get('claudeAiOauth', {})
-print(o.get('accessToken', ''))
-" 2>/dev/null || true)"
-
-    refresh_token="$(printf '%s' "$raw_creds" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-o = d.get('claudeAiOauth', {})
-print(o.get('refreshToken', ''))
-" 2>/dev/null || true)"
-
-    expires_at="$(printf '%s' "$raw_creds" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-o = d.get('claudeAiOauth', {})
-print(o.get('expiresAt', 0))
-" 2>/dev/null || true)"
-
-    if [[ -z "$access_token" ]]; then
-        warn "Could not parse OAuth tokens from Claude Code credentials."
-        warn "Run refresh-tokens.sh after logging into Claude Code."
-        return 0
-    fi
-
-    cat > "$EXT_DIR/firefox-injected-tokens.json" <<TOKEOF
-{
-  "accessToken": "$access_token",
-  "refreshToken": "$refresh_token",
-  "expiresAt": $expires_at
-}
-TOKEOF
-    chmod 600 "$EXT_DIR/firefox-injected-tokens.json"
-    ok "OAuth tokens injected into extension directory."
 }
 
 # ── Create Native Host Wrapper ──────────────────────────────────────────────
@@ -219,6 +160,55 @@ NMHEOF
     done
 }
 
+# ── Install Sign-in Helper ──────────────────────────────────────────────────
+# Lets the extension fetch Claude Code's current tokens itself, so signing in
+# works from the sidebar. Tokens stay in Claude Code's keychain entry; the
+# helper reads them on demand and nothing is written to disk.
+install_auth_host() {
+    banner "Installing Sign-in Helper"
+
+    local node_bin
+    node_bin="$(command -v node || true)"
+    [[ -n "$node_bin" ]] || die "Node.js 18+ not found. Install it first; the sign-in helper needs it."
+    [[ -f "$EXT_DIR/native/firefox-auth-host.mjs" ]] || die "native/firefox-auth-host.mjs not found in $EXT_DIR."
+    cp "$EXT_DIR/native/firefox-auth-host.mjs" "$INSTALL_DIR/"
+    # Browsers start native hosts with a minimal PATH, so pin node's location
+    cat > "$INSTALL_DIR/firefox-auth-host" <<AUTHEOF
+#!/usr/bin/env bash
+exec "$node_bin" "$INSTALL_DIR/firefox-auth-host.mjs" 2>>"$INSTALL_DIR/auth-host.log"
+AUTHEOF
+    chmod +x "$INSTALL_DIR/firefox-auth-host"
+
+    local manifest_path="$NMH_DIR/$NMH_NAME_AUTH.json"
+    cat > "$manifest_path" <<NMHEOF
+{
+  "name": "$NMH_NAME_AUTH",
+  "description": "Claude for Firefox sign-in helper",
+  "path": "$INSTALL_DIR/firefox-auth-host",
+  "type": "stdio",
+  "allowed_extensions": ["$EXT_ID"]
+}
+NMHEOF
+    if [[ "$OS" == linux && -d "$HOME/.zen" ]]; then
+        mkdir -p "$HOME/.zen/native-messaging-hosts"
+        cp "$manifest_path" "$HOME/.zen/native-messaging-hosts/"
+    fi
+    ok "Sign-in helper installed: $manifest_path"
+}
+
+# ── Remove Plaintext Token Copies ───────────────────────────────────────────
+# Older versions wrote tokens to a JSON file in the extension (and the .xpi)
+# plus a refresh-tokens.sh that rewrote it. The sign-in helper replaces both.
+remove_token_copies() {
+    local f
+    for f in "$EXT_DIR/firefox-injected-tokens.json" "$INSTALL_DIR/refresh-tokens.sh"; do
+        if [[ -e "$f" ]]; then
+            rm -f "$f"
+            ok "Removed old plaintext token copy: $f"
+        fi
+    done
+}
+
 # ── Create Launcher Script ──────────────────────────────────────────────────
 create_launcher() {
     banner "Creating Launcher"
@@ -236,15 +226,7 @@ if [[ ! -d "$EXT_DIR" ]]; then
     exit 1
 fi
 
-case "$(uname -s)" in
-    Darwin)
-        FIREFOX="/Applications/Firefox.app/Contents/MacOS/firefox"
-        [[ ! -x "$FIREFOX" ]] && FIREFOX="$HOME/Applications/Firefox.app/Contents/MacOS/firefox"
-        ;;
-    Linux)
-        FIREFOX="${FIREFOX_BIN:-__FIREFOX_BIN__}"
-        ;;
-esac
+FIREFOX="${FIREFOX_BIN:-__FIREFOX_BIN__}"
 
 if [[ ! -x "${FIREFOX:-}" ]]; then
     echo "Error: Firefox not found." >&2
@@ -255,61 +237,21 @@ echo "Launching $FIREFOX with Claude extension..."
 # web-ext loads the unsigned extension as a temporary add-on in a fresh profile
 exec npx --yes web-ext run --firefox="$FIREFOX" --source-dir="$EXT_DIR" "$@"
 LAUNCHEOF
-    if [[ "$OS" == linux ]]; then sed -i "s|__FIREFOX_BIN__|$FIREFOX_BIN|" "$INSTALL_DIR/launch.sh"; fi
+    # BSD and GNU sed disagree on -i, so rewrite via a temp file
+    sed "s|__FIREFOX_BIN__|$FIREFOX_BIN|" "$INSTALL_DIR/launch.sh" > "$INSTALL_DIR/launch.sh.tmp"
+    mv "$INSTALL_DIR/launch.sh.tmp" "$INSTALL_DIR/launch.sh"
     chmod +x "$INSTALL_DIR/launch.sh"
     ok "Launcher created at $INSTALL_DIR/launch.sh"
 }
 
-# ── Create Token Refresh Script ────────────────────────────────────────────
-create_refresh_script() {
-    cat > "$INSTALL_DIR/refresh-tokens.sh" <<'REFRESHEOF'
-#!/usr/bin/env bash
-# Refresh OAuth tokens from Claude Code's keychain into the Firefox extension.
-set -euo pipefail
-
-EXT_DIR="$HOME/.claude/firefox/extension"
-TOKEN_FILE="$EXT_DIR/firefox-injected-tokens.json"
-
-raw_creds=""
-case "$(uname -s)" in
-    Darwin)
-        raw_creds="$(security find-generic-password -s 'Claude Code-credentials' -w 2>/dev/null || true)"
-        ;;
-    Linux)
-        raw_creds="$(secret-tool lookup service 'Claude Code-credentials' 2>/dev/null || true)"
-        [[ -z "$raw_creds" && -f "$HOME/.claude/.credentials.json" ]] && raw_creds="$(<"$HOME/.claude/.credentials.json")"
-        ;;
-    *)
-        echo "Unsupported OS for token refresh." >&2; exit 1 ;;
-esac
-
-if [[ -z "$raw_creds" ]]; then
-    echo "Error: Could not read Claude Code credentials. Log into Claude Code first." >&2
-    exit 1
-fi
-
-access_token="$(printf '%s' "$raw_creds" | python3 -c "import sys,json; o=json.load(sys.stdin).get('claudeAiOauth',{}); print(o.get('accessToken',''))")"
-refresh_token="$(printf '%s' "$raw_creds" | python3 -c "import sys,json; o=json.load(sys.stdin).get('claudeAiOauth',{}); print(o.get('refreshToken',''))")"
-expires_at="$(printf '%s' "$raw_creds" | python3 -c "import sys,json; o=json.load(sys.stdin).get('claudeAiOauth',{}); print(o.get('expiresAt',0))")"
-
-if [[ -z "$access_token" ]]; then
-    echo "Error: No access token found in credentials." >&2
-    exit 1
-fi
-
-mkdir -p "$EXT_DIR"
-cat > "$TOKEN_FILE" <<EOF
-{
-  "accessToken": "$access_token",
-  "refreshToken": "$refresh_token",
-  "expiresAt": $expires_at
-}
-EOF
-chmod 600 "$TOKEN_FILE"
-echo "Tokens refreshed successfully."
-REFRESHEOF
-    chmod +x "$INSTALL_DIR/refresh-tokens.sh"
-    ok "Token refresh script created at $INSTALL_DIR/refresh-tokens.sh"
+# ── Build Installable Package ──────────────────────────────────────────────
+# Gecko builds that allow unsigned add-ons (Zen, Twilight, Developer Edition,
+# Nightly) can install this .xpi permanently instead of loading it per session.
+build_xpi() {
+    local xpi="$INSTALL_DIR/claude-for-firefox.xpi"
+    rm -f "$xpi"
+    (cd "$EXT_DIR" && zip -qr -X "$xpi" . -x '.*' '*/.*' 'firefox-injected-tokens.json')
+    ok "Installable package built at $xpi"
 }
 
 # ── macOS App Bundle ────────────────────────────────────────────────────────
@@ -381,7 +323,7 @@ do_uninstall() {
     set_nmh_dir
 
     # Remove NMH manifests
-    for nmh_name in "$NMH_NAME_BROWSER" "$NMH_NAME_CODE"; do
+    for nmh_name in "$NMH_NAME_BROWSER" "$NMH_NAME_CODE" "$NMH_NAME_AUTH"; do
         for mf in "$NMH_DIR/$nmh_name.json" "$HOME/.zen/native-messaging-hosts/$nmh_name.json"; do
             if [[ -f "$mf" ]]; then
                 rm -f "$mf"
@@ -453,9 +395,10 @@ main() {
 
     create_nmh_wrapper
     install_nmh_manifests
-    inject_tokens
+    install_auth_host
+    remove_token_copies
+    build_xpi
     create_launcher
-    create_refresh_script
 
     case "$OS" in
         macos) create_macos_app ;;
@@ -473,15 +416,20 @@ main() {
     echo ""
 
     printf "${YELLOW}Next steps:${NC}\n"
-    echo "  1. Open Firefox and go to about:debugging#/runtime/this-firefox"
-    echo "  2. Click 'Load Temporary Add-on...'"
-    echo "  3. Navigate to $EXT_DIR and select manifest.json"
+    echo "  Permanent install (Zen, Twilight, Developer Edition, Nightly):"
+    echo "    1. In about:config, set xpinstall.signatures.required to false"
+    echo "    2. In about:addons, click the gear > 'Install Add-on From File...'"
+    echo "    3. Select $INSTALL_DIR/claude-for-firefox.xpi"
     echo ""
-    echo "  Or use the launcher:"
+    echo "  Temporary install (any browser, until it restarts):"
+    echo "    1. Go to about:debugging#/runtime/this-firefox"
+    echo "    2. Click 'Load Temporary Add-on...'"
+    echo "    3. Navigate to $EXT_DIR and select manifest.json"
+    echo ""
+    echo "  Or use the launcher (separate window, temporary profile):"
     echo "    $INSTALL_DIR/launch.sh"
     echo ""
-    echo "  To refresh tokens from Claude Code:"
-    echo "    $INSTALL_DIR/refresh-tokens.sh"
+    echo "  Sign in from the Claude sidebar: it uses your Claude Code account."
     echo ""
 
     case "$OS" in
