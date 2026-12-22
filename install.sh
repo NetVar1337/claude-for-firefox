@@ -230,8 +230,8 @@ set -euo pipefail
 
 EXT_DIR="$HOME/.claude/firefox/extension"
 
-if [[ ! -d "$EXT_DIR" ]]; then
-    echo "Error: Extension not installed at $EXT_DIR" >&2
+if [[ ! -f "$EXT_DIR/manifest.json" ]]; then
+    echo "Error: Missing manifest.json in $EXT_DIR" >&2
     echo "Run install.sh first." >&2
     exit 1
 fi
@@ -432,24 +432,19 @@ main() {
     find_claude
     find_firefox
 
-    # Create directories
-    mkdir -p "$EXT_DIR"
-    ok "Extension directory: $EXT_DIR"
-
-    # Install extension files (copy from source if running from repo)
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [[ -f "$script_dir/manifest.json" ]]; then
-        # Installer is inside the extension directory — copy everything except install scripts
-        rsync -a --exclude='install.sh' --exclude='install.ps1' --exclude='.git' --exclude='.DS_Store' --exclude='node_modules' --exclude='web-ext-artifacts' --exclude='firefox-injected-tokens.json' "$script_dir/" "$EXT_DIR/"
-        ok "Extension files copied to $EXT_DIR"
-    elif [[ -d "$script_dir/extension" ]]; then
-        cp -R "$script_dir/extension/"* "$EXT_DIR/" 2>/dev/null || true
-        ok "Extension files copied to $EXT_DIR"
-    else
-        warn "No extension files found. Skipping extension file copy."
-        warn "Place extension source files in $EXT_DIR manually."
+    local src
+    src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    if [[ ! -f "$src/manifest.json" ]]; then
+        [[ -f "$src/extension/manifest.json" ]] || die "Missing manifest.json in $src or its extension directory. Download the complete project."
+        src="$src/extension"
     fi
+
+    mkdir -p "$EXT_DIR"
+    rsync -a --exclude='install.sh' --exclude='install.ps1' --exclude='.git' \
+        --exclude='.DS_Store' --exclude='node_modules' --exclude='web-ext-artifacts' \
+        --exclude='firefox-injected-tokens.json' "$src/" "$EXT_DIR/"
+    [[ -f "$EXT_DIR/manifest.json" ]] || die "Extension copy failed: missing manifest.json in $EXT_DIR."
+    ok "Extension files copied to $EXT_DIR"
 
     create_nmh_wrapper
     install_nmh_manifests
