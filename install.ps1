@@ -319,8 +319,8 @@ function Create-Launchers {
 @echo off
 REM Launch Firefox with Claude extension.
 set "EXT_DIR=%USERPROFILE%\.claude\firefox\extension"
-if not exist "%EXT_DIR%" (
-    echo Error: Extension not installed at %EXT_DIR%. Run install.ps1 first. >&2
+if not exist "%EXT_DIR%\manifest.json" (
+    echo Error: Missing manifest.json. Run install.ps1 first. >&2
     exit /b 1
 )
 echo Launching Firefox with Claude extension...
@@ -334,8 +334,8 @@ start "" /b cmd /c npx --yes web-ext run --source-dir "%EXT_DIR%" --firefox "$Fi
     $ps1Content = @"
 # Launch Firefox with Claude extension.
 `$extDir = Join-Path `$env:USERPROFILE '.claude\firefox\extension'
-if (-not (Test-Path `$extDir)) {
-    Write-Error "Extension not installed at `$extDir. Run install.ps1 first."
+if (-not (Test-Path -LiteralPath (Join-Path `$extDir 'manifest.json') -PathType Leaf)) {
+    Write-Error "Missing manifest.json in `$extDir. Run install.ps1 first."
     exit 1
 }
 Write-Host 'Launching Firefox with Claude extension...'
@@ -471,15 +471,21 @@ function Main {
     $claudeBin  = Find-Claude
     $firefoxBin = Find-Firefox
 
-    # Create directories
-    New-Item -ItemType Directory -Force -Path $ExtDir | Out-Null
-    Write-Ok "Extension directory: $ExtDir"
-
-    # Copy extension files if available
     $srcExtDir = $PSScriptRoot
+    if (-not (Test-Path -LiteralPath (Join-Path $srcExtDir 'manifest.json') -PathType Leaf)) {
+        $srcExtDir = Join-Path $PSScriptRoot 'extension'
+        if (-not (Test-Path -LiteralPath (Join-Path $srcExtDir 'manifest.json') -PathType Leaf)) {
+            Exit-Fatal "Missing manifest.json in $PSScriptRoot or its extension directory. Download the complete project."
+        }
+    }
+
+    New-Item -ItemType Directory -Force -Path $ExtDir | Out-Null
     $exclude = @('.git','.gm','.agentplug-kv','node_modules','web-ext-artifacts','install.ps1','install.sh','native','README.md','.gitignore')
-    Get-ChildItem -Path $srcExtDir -Force | Where-Object { $exclude -notcontains $_.Name -and $_.Name -ne 'firefox-injected-tokens.json' } | ForEach-Object {
-        Copy-Item -Path $_.FullName -Destination $ExtDir -Recurse -Force
+    Get-ChildItem -LiteralPath $srcExtDir -Force | Where-Object { $exclude -notcontains $_.Name -and $_.Name -ne 'firefox-injected-tokens.json' } | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $ExtDir -Recurse -Force
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $ExtDir 'manifest.json') -PathType Leaf)) {
+        Exit-Fatal "Extension copy failed: missing manifest.json in $ExtDir."
     }
     Write-Ok "Extension files copied to $ExtDir"
 
