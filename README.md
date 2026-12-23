@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="#installation"><img src="https://img.shields.io/badge/Firefox-128%2B-FF7139?style=flat&logo=firefox-browser&logoColor=white" alt="Firefox 128+"></a>
-  <a href="https://github.com/VoidChecksum/claude-for-firefox/blob/main/manifest.json"><img src="https://img.shields.io/badge/Manifest-V3-blue?style=flat" alt="Manifest V3"></a>
+  <a href="https://github.com/NetVar1337/claude-for-firefox/blob/main/manifest.json"><img src="https://img.shields.io/badge/Manifest-V3-blue?style=flat" alt="Manifest V3"></a>
   <a href="#claude-code-integration"><img src="https://img.shields.io/badge/Claude_Code-integrated-cc8833?style=flat" alt="Claude Code"></a>
   <a href="#installation"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-999?style=flat" alt="Cross-platform"></a>
 </p>
@@ -50,7 +50,7 @@ Claude for Firefox lets Claude work directly in your browser. Open the sidebar, 
 ### macOS / Linux
 
 ```bash
-git clone https://github.com/VoidChecksum/claude-for-firefox.git
+git clone https://github.com/NetVar1337/claude-for-firefox.git
 cd claude-for-firefox
 ./install.sh
 ```
@@ -58,7 +58,7 @@ cd claude-for-firefox
 ### Windows
 
 ```powershell
-git clone https://github.com/VoidChecksum/claude-for-firefox.git
+git clone https://github.com/NetVar1337/claude-for-firefox.git
 cd claude-for-firefox
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
@@ -88,6 +88,8 @@ open ~/Applications/Claude\ Firefox.app
 ```
 
 Alternatively, load manually: navigate to `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and select `manifest.json` from `~/.claude/firefox/extension/`.
+
+To load the extension without cloning the repo, download the `.xpi` from the [latest release](https://github.com/NetVar1337/claude-for-firefox/releases/latest) and select it the same way. It is unsigned, so Firefox removes it on restart, and the Claude Code integration still needs the installer.
 
 ### Keyboard shortcut
 
