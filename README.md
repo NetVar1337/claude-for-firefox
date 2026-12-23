@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  Community port of Anthropic's <a href="https://claude.com/claude-for-chrome">Claude browser extension</a> for Firefox.<br>
-  Full feature parity with Claude for Chrome — sidebar chat, browser automation, Claude Code integration.
+  Unofficial port of Anthropic's <a href="https://claude.com/claude-for-chrome">Claude browser extension</a> (v1.0.70) for Firefox.<br>
+  Sidebar chat, browser automation, and Claude Code integration. Not affiliated with or endorsed by Anthropic.
 </p>
 
 <p align="center">
@@ -237,9 +237,15 @@ When submitting a pull request:
 
 ## License
 
-Extension assets are from Anthropic's [Claude browser extension](https://claude.com/claude-for-chrome) (v1.0.70). The Firefox compatibility layer, installers, and native messaging host setup are community-contributed under the MIT license.
+This repository contains files under different terms:
 
-This is an unofficial community project and is not affiliated with or endorsed by Anthropic.
+| Files | Terms |
+|---|---|
+| `firefox-*.js`, `install.sh`, `install.ps1`, `native/`, `.github/`, `README.md` | [MIT](LICENSE), written for this project |
+| Files from Anthropic's [Claude browser extension](https://claude.com/claude-for-chrome) v1.0.70, including its code, fonts, images, sounds and translations, some modified for Firefox | Property of Anthropic and its licensors. Not open source, and not covered by the MIT license |
+| Open-source libraries bundled in that extension, such as gif.js, KaTeX, Mermaid and React | Their own licenses |
+
+This project does not grant any rights to Anthropic's files. Claude and Anthropic are trademarks of Anthropic. This is an unofficial community project and is not affiliated with or endorsed by Anthropic.
 
 ---
 
