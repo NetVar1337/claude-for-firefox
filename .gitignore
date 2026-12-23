@@ -7,6 +7,7 @@ firefox-injected-tokens.json
 ext.zip
 
 # Build artifacts
+build/
 web-ext-artifacts/
 node_modules/
 

@@ -150,6 +150,28 @@ function Find-Firefox {
     Exit-Fatal "Firefox not found. Install Firefox first."
 }
 
+# ── Find Node.js ────────────────────────────────────────────────────────────
+function Find-Node {
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $nodeCmd) { Exit-Fatal 'Node.js 18+ not found. Install it first.' }
+    return $nodeCmd.Source
+}
+
+# ── Download and Patch Extension ────────────────────────────────────────────
+function Build-Extension {
+    param([string]$NodeBin)
+
+    Write-Banner 'Downloading Claude Extension'
+
+    $script = Join-Path $PSScriptRoot 'build-extension.mjs'
+    if (-not (Test-Path -LiteralPath $script -PathType Leaf)) {
+        Exit-Fatal "Missing build-extension.mjs in $PSScriptRoot. Download the complete project."
+    }
+    & $NodeBin $script $ExtDir | Out-Host
+    if ($LASTEXITCODE -ne 0) { Exit-Fatal 'Could not download and patch the extension.' }
+    Write-Ok "Extension written to $ExtDir"
+}
+
 # ── Inject OAuth Tokens ────────────────────────────────────────────────────
 function Inject-Tokens {
     Write-Banner 'Injecting OAuth Tokens'
@@ -255,11 +277,9 @@ public class CredHelper {
 
 # ── Create Native Host Wrapper ──────────────────────────────────────────────
 function Create-NmhWrapper {
-    Write-Banner 'Creating Native Host Wrapper'
+    param([string]$NodeBin)
 
-    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-    if (-not $nodeCmd) { Exit-Fatal 'Node.js 18+ not found. Install it first.' }
-    $NodeBin = $nodeCmd.Source
+    Write-Banner 'Creating Native Host Wrapper'
     foreach ($script in 'firefox-host.mjs', 'firefox-mcp.mjs') {
         Copy-Item -Path (Join-Path $PSScriptRoot "native\$script") -Destination $InstallDir -Force
     }
@@ -470,26 +490,10 @@ function Main {
 
     $claudeBin  = Find-Claude
     $firefoxBin = Find-Firefox
+    $nodeBin    = Find-Node
 
-    $srcExtDir = $PSScriptRoot
-    if (-not (Test-Path -LiteralPath (Join-Path $srcExtDir 'manifest.json') -PathType Leaf)) {
-        $srcExtDir = Join-Path $PSScriptRoot 'extension'
-        if (-not (Test-Path -LiteralPath (Join-Path $srcExtDir 'manifest.json') -PathType Leaf)) {
-            Exit-Fatal "Missing manifest.json in $PSScriptRoot or its extension directory. Download the complete project."
-        }
-    }
-
-    New-Item -ItemType Directory -Force -Path $ExtDir | Out-Null
-    $exclude = @('.git','.gm','.agentplug-kv','node_modules','web-ext-artifacts','install.ps1','install.sh','native','README.md','.gitignore')
-    Get-ChildItem -LiteralPath $srcExtDir -Force | Where-Object { $exclude -notcontains $_.Name -and $_.Name -ne 'firefox-injected-tokens.json' } | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $ExtDir -Recurse -Force
-    }
-    if (-not (Test-Path -LiteralPath (Join-Path $ExtDir 'manifest.json') -PathType Leaf)) {
-        Exit-Fatal "Extension copy failed: missing manifest.json in $ExtDir."
-    }
-    Write-Ok "Extension files copied to $ExtDir"
-
-    $wrapperPath = Create-NmhWrapper
+    Build-Extension -NodeBin $nodeBin
+    $wrapperPath = Create-NmhWrapper -NodeBin $nodeBin
     Install-NmhManifests -WrapperPath $wrapperPath
     Inject-Tokens
     Create-Launchers -FirefoxPath $firefoxBin
