@@ -89,8 +89,6 @@ open ~/Applications/Claude\ Firefox.app
 
 Alternatively, load manually: navigate to `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and select `manifest.json` from `~/.claude/firefox/extension/`.
 
-To load the extension without cloning the repo, download the `.xpi` from the [latest release](https://github.com/NetVar1337/claude-for-firefox/releases/latest) and select it the same way. It is unsigned, so Firefox removes it on restart, and the Claude Code integration still needs the installer.
-
 ### Keyboard shortcut
 
 **Cmd+E** (macOS) or **Ctrl+E** (Linux / Windows) toggles the Claude sidebar.
