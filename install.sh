@@ -100,6 +100,19 @@ find_firefox() {
     esac
 }
 
+# ── Download and Patch Extension ───────────────────────────────────────────
+build_extension() {
+    banner "Downloading Claude Extension"
+
+    local src
+    src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    [[ -f "$src/build-extension.mjs" ]] || die "Missing build-extension.mjs in $src. Download the complete project."
+    command -v node &>/dev/null || die "Node.js 18+ not found. Install it first."
+
+    node "$src/build-extension.mjs" "$EXT_DIR" || die "Could not download and patch the extension."
+    ok "Extension written to $EXT_DIR"
+}
+
 # ── Inject OAuth Tokens ────────────────────────────────────────────────────
 inject_tokens() {
     banner "Injecting OAuth Tokens"
@@ -432,20 +445,7 @@ main() {
     find_claude
     find_firefox
 
-    local src
-    src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [[ ! -f "$src/manifest.json" ]]; then
-        [[ -f "$src/extension/manifest.json" ]] || die "Missing manifest.json in $src or its extension directory. Download the complete project."
-        src="$src/extension"
-    fi
-
-    mkdir -p "$EXT_DIR"
-    rsync -a --exclude='install.sh' --exclude='install.ps1' --exclude='.git' \
-        --exclude='.DS_Store' --exclude='node_modules' --exclude='web-ext-artifacts' \
-        --exclude='firefox-injected-tokens.json' "$src/" "$EXT_DIR/"
-    [[ -f "$EXT_DIR/manifest.json" ]] || die "Extension copy failed: missing manifest.json in $EXT_DIR."
-    ok "Extension files copied to $EXT_DIR"
-
+    build_extension
     create_nmh_wrapper
     install_nmh_manifests
     inject_tokens

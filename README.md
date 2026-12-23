@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="icon-128.png" width="80" height="80" alt="Claude for Firefox">
-</p>
-
 <h1 align="center">Claude for Firefox</h1>
 
 <p align="center">
@@ -9,13 +5,12 @@
 </p>
 
 <p align="center">
-  Unofficial port of Anthropic's <a href="https://claude.com/claude-for-chrome">Claude browser extension</a> (v1.0.70) for Firefox.<br>
+  Unofficial port of Anthropic's <a href="https://claude.com/claude-for-chrome">Claude browser extension</a> for Firefox.<br>
   Sidebar chat, browser automation, and Claude Code integration. Not affiliated with or endorsed by Anthropic.
 </p>
 
 <p align="center">
   <a href="#installation"><img src="https://img.shields.io/badge/Firefox-128%2B-FF7139?style=flat&logo=firefox-browser&logoColor=white" alt="Firefox 128+"></a>
-  <a href="https://github.com/NetVar1337/claude-for-firefox/blob/main/manifest.json"><img src="https://img.shields.io/badge/Manifest-V3-blue?style=flat" alt="Manifest V3"></a>
   <a href="#claude-code-integration"><img src="https://img.shields.io/badge/Claude_Code-integrated-cc8833?style=flat" alt="Claude Code"></a>
   <a href="#installation"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-999?style=flat" alt="Cross-platform"></a>
 </p>
@@ -45,7 +40,7 @@ Claude for Firefox lets Claude work directly in your browser. Open the sidebar, 
 
 - **Firefox 128** or later
 - **Claude Code** installed and signed in — `claude --version` to verify
-- **Node.js 18+** — provides `npx` for the [web-ext](https://github.com/nichochar/web-ext) launcher
+- **Node.js 18+** — downloads and patches the extension, and provides `npx` for the [web-ext](https://github.com/mozilla/web-ext) launcher
 
 ### macOS / Linux
 
@@ -65,10 +60,12 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 The installer handles everything:
 
-1. Copies extension files to `~/.claude/firefox/extension/`
+1. Downloads the official Claude extension from the Chrome Web Store and patches it for Firefox in `~/.claude/firefox/extension/`
 2. Registers native messaging hosts for Claude Code and Claude Desktop
 3. Bootstraps OAuth tokens from your Claude Code session
 4. Creates a launcher script (and a macOS app / Linux .desktop entry)
+
+This repository contains no Anthropic files. Run the installer again to update to the current official version.
 
 ---
 
@@ -167,6 +164,7 @@ This reads current tokens from Claude Code's credential store and writes them to
 
 ## Known limitations
 
+- **New official versions can break the port.** The Chrome Web Store only offers the current version, so the installer always uses that one. It warns you if this port hasn't been tested with it, and stops if the extension can no longer be patched.
 - **Tab groups are virtual.** Firefox has no tab group API. Groups are tracked internally for the extension's logic but do not appear as visual groupings in the tab bar.
 - **Debugger API is limited.** Actions that rely on Chrome DevTools Protocol use `scripting.executeScript` as a fallback, which covers most use cases but may behave differently for advanced DOM inspection.
 - **Temporary extension.** Firefox release builds require signed extensions. The extension loads as a temporary add-on via `web-ext` and needs to be reloaded on Firefox restart.
@@ -198,9 +196,9 @@ This reads current tokens from Claude Code's credential store and writes them to
 
 ```
 claude-for-firefox/
-  manifest.json                  Firefox MV3 manifest
   install.sh                     macOS/Linux installer
   install.ps1                    Windows installer
+  build-extension.mjs            Downloads the official extension and patches it
   firefox-bg-loader.js           Background script entry point
   firefox-compat.js              Chrome -> Firefox API shim layer
   firefox-compat-content.js      Content script shim (minimal)
@@ -209,13 +207,7 @@ claude-for-firefox/
   firefox-action-handler.js      Toolbar button -> sidebar toggle
   firefox-offscreen-shim.js      Audio playback shim
   firefox-claude-ai-bridge.js    claude.ai message relay
-  oauth_callback.html            OAuth callback page
-  sidepanel.html                 Sidebar UI
-  options.html                   Extension options
-  pairing.html                   Claude Desktop pairing
-  assets/                        JS, CSS, fonts (from Chrome v1.0.70)
-  i18n/                          11 languages
-  sounds/                        Notification audio
+  native/                        Native messaging host and MCP server
 ```
 
 ---
@@ -226,24 +218,20 @@ Contributions welcome. Open an issue before large changes to discuss the approac
 
 When submitting a pull request:
 
-1. Run `npx web-ext lint` — no errors.
-2. Test on at least one platform (macOS, Linux, or Windows).
+1. Run `node build-extension.mjs build` and load `build/manifest.json` in Firefox.
+2. Test on at least one platform (macOS, Linux, or Windows), and update `TESTED_VERSION` in `build-extension.mjs` if you tested a newer official version.
 3. Do not commit credentials, tokens, or personal paths.
-4. The `firefox-injected-tokens.json` file is gitignored — never include it.
+4. Do not commit files from the official extension. The `build/` directory is gitignored.
 
 ---
 
 ## License
 
-This repository contains files under different terms:
+The code in this repository is released under the [MIT License](LICENSE).
 
-| Files | Terms |
-|---|---|
-| `firefox-*.js`, `install.sh`, `install.ps1`, `native/`, `.github/`, `README.md` | [MIT](LICENSE), written for this project |
-| Files from Anthropic's [Claude browser extension](https://claude.com/claude-for-chrome) v1.0.70, including its code, fonts, images, sounds and translations, some modified for Firefox | Property of Anthropic and its licensors. Not open source, and not covered by the MIT license |
-| Open-source libraries bundled in that extension, such as gif.js, KaTeX, Mermaid and React | Their own licenses |
+The installer downloads Anthropic's [Claude browser extension](https://claude.com/claude-for-chrome) to your computer. That extension belongs to Anthropic and its licensors, is not open source, and is not covered by this license. Do not redistribute the patched copy.
 
-This project does not grant any rights to Anthropic's files. Claude and Anthropic are trademarks of Anthropic. This is an unofficial community project and is not affiliated with or endorsed by Anthropic.
+Claude and Anthropic are trademarks of Anthropic. This is an unofficial community project and is not affiliated with or endorsed by Anthropic.
 
 ---
 

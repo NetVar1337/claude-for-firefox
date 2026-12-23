@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # Catches official releases that the port can no longer patch.
+    - cron: "17 6 * * 1"
 
 permissions:
   contents: read
@@ -19,19 +22,66 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Validate manifest.json
-        run: |
-          node -e '
-            const fs = require("fs");
-            const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
-            if (m.manifest_version !== 3) throw new Error("Expected MV3");
-            if (!m.name || !m.version) throw new Error("Missing name/version");
-            console.log("Valid manifest:", m.name, m.version);
-          '
-
       - name: Check JS syntax
         run: |
-          for f in *.js; do
+          for f in *.js *.mjs native/*.mjs; do
             echo "Checking $f"
             node --check "$f"
           done
+
+      - name: Check that no official extension files are committed
+        run: |
+          if git ls-files | grep -E '^(assets|i18n|sounds|public)/|\.(html|woff2?|ttf|png|mp3|crx|xpi)$|^manifest\.json$'; then
+            echo "These files belong to the official extension or are build output."
+            exit 1
+          fi
+
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # The installers only need a Claude Code binary to exist; no account is involved.
+      - name: Install (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: |
+          printf '#!/bin/sh\nexit 0\n' > "$RUNNER_TEMP/claude"
+          chmod +x "$RUNNER_TEMP/claude"
+          if [ "$RUNNER_OS" = macOS ] && [ ! -d /Applications/Firefox.app ]; then brew install --cask firefox; fi
+          export CLAUDE_CODE_BIN="$RUNNER_TEMP/claude"
+          ./install.sh
+          ./install.sh
+
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Set-Content "$env:RUNNER_TEMP\claude.cmd" '@exit /b 0' -Encoding ASCII
+          $env:CLAUDE_CODE_BIN = "$env:RUNNER_TEMP\claude.cmd"
+          .\install.ps1
+          .\install.ps1
+
+      - name: Check the installed extension
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs"), path = require("path"), os = require("os");
+            const dir = path.join(os.homedir(), ".claude", "firefox", "extension");
+            const m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+            const files = [
+              ...m.background.scripts, m.sidebar_action.default_panel, m.options_ui.page,
+              ...Object.values(m.icons), ...m.content_scripts.flatMap((s) => s.js),
+              ...m.web_accessible_resources.flatMap((r) => r.resources),
+            ];
+            const missing = files.filter((f) => !fs.existsSync(path.join(dir, f)));
+            if (missing.length) throw new Error("Missing files: " + missing.join(", "));
+            console.log("Installed:", m.name, m.version);
+          '
